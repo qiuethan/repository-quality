@@ -8,9 +8,11 @@ The research catalog tracks each technique's fit, implementation status, and the
 
 ## Try this checkout
 
-From the Prototypes repository root, run `cd Repository-Quality` before using the commands below. To develop the verifier, use Python 3.9+ with pip and a supported Node version (20.19+, 22.13+, or 24+) with npm. Bootstrap installs the pinned compiler and lint tools used by the test fixtures.
+To develop the verifier, use Python 3.9+ with pip and a supported Node version (20.19+, 22.13+, or 24+) with npm. From a GitHub CLI account with access to this repository, clone it and run its checks. Bootstrap installs the pinned compiler and lint tools used by the test fixtures.
 
 ```sh
+gh repo clone qiuethan/repository-quality
+cd repository-quality
 ./quality bootstrap
 ./quality verify
 ./quality verify --json
