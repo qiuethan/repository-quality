@@ -24,6 +24,12 @@
       "applies_to": [".quality/inspection.py", ".quality/workflows.py", ".quality/setup.py", ".quality/runner.py", ".quality/vendor", "tests/test_inspection.py"]
     },
     {
+      "id": "release-tests",
+      "kind": "command",
+      "argv": ["{python}", "tests/test_release.py"],
+      "applies_to": [".quality/thin.py", ".quality/setup.py", ".quality/runner.py", "scripts/build_release.py", "tests/test_release.py"]
+    },
+    {
       "id": "installer-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_adoption.py"],
