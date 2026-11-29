@@ -38,6 +38,25 @@ Selection starts with a root `make check` when the inspected recipes qualify. Ot
 
 An empty policy fails verification. Supply an explicit policy with `--config path/to/quality.json` to install your own selection. An existing policy takes precedence over inferred candidates.
 
+### Share one private runtime across repositories
+
+Use a thin install when developers and agents have access to the verifier and the target repository should carry only its launcher, version pin, policy and guidance. From an authorized checkout of the verifier release, run the first command once per machine account. Preview and apply the remaining commands for each project.
+
+```sh
+./quality install-runtime
+./quality init --thin /path/to/project --dry-run
+./quality init --thin /path/to/project
+cd /path/to/project
+./quality bootstrap
+./quality verify
+```
+
+Commit the generated `quality` launcher, `.quality-version`, `quality.json` and guidance. Any agent sharing that account can use the launcher. Each project selects its own runtime by SHA-256, so different releases can coexist. Local execution uses the active Python interpreter and works offline once the runtime and the project's own dependencies are installed.
+
+For a fresh account, obtain the same verifier release and run `./quality install-runtime --pin "$(cat /path/to/project/.quality-version)"` from that release. The installer prints the installed path under `$XDG_DATA_HOME/repository-quality/runners` (default `~/.local/share/repository-quality/runners`). To upgrade, install the new release, put the digest from the last component of that path in `.quality-version`, and review the change after running the project's checks. Keep the matching private release available to contributors for fresh installs and rollbacks.
+
+A thin install leaves CI provisioning to the repository owner. GitHub limits public callers to public reusable workflows. For a public repository with a private verifier, a hosted integration would need to keep the private runtime and its credentials isolated from code executed by pull requests. [GitHub reusable workflow access rules](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#access-to-reusable-workflows)
+
 ### Select anti-pattern checks
 
 Select a quality policy by intent. The installer finds applicable analyzers, previews their commands and examples, and records the selected checks in the target repo. Agents and CI then run the same `./quality verify` command. For example, one selection enables the repository's applicable detectors for hidden failures.

@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -365,6 +367,90 @@ jobs:
             )
             self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
             self.assertEqual(json.loads(proc.stdout)["checks"][0]["id"], "lib.build")
+
+    def test_thin_install_uses_the_pinned_runtime_and_project_policy(self):
+        self.put(
+            "quality.json",
+            json.dumps(
+                {
+                    "version": 1,
+                    "checks": [
+                        {"id": "result", "kind": "artifact", "path": "result.txt"}
+                    ],
+                }
+            ),
+        )
+        before = self.snapshot()
+        preview = self.plan("--thin", "--dry-run")
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(
+            {f["path"] for f in preview["files"]},
+            {"quality", ".quality-version", "AGENTS.md"},
+        )
+        self.assertEqual(preview["ci"]["integration"]["status"], "review")
+        applied = self.plan("--thin")
+        self.assertEqual(preview["files"], applied["files"])
+        self.assertEqual(self.plan()["files"], [])
+        self.assertFalse((self.repo / ".quality").exists())
+        pin = (self.repo / ".quality-version").read_text().strip()
+        self.assertEqual(applied["runtime"], {"mode": "thin", "sha256": pin})
+
+        with tempfile.TemporaryDirectory() as data_home:
+
+            def invoke(tool, *args, expected):
+                proc = subprocess.run(
+                    [tool, *args],
+                    cwd=data_home,
+                    env={**os.environ, "XDG_DATA_HOME": data_home},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+                return proc.stdout
+
+            launcher = self.repo / "quality"
+            missing = json.loads(invoke(launcher, "verify", "--json", expected=2))
+            self.assertIn(f"install-runtime --pin {pin}", missing["detail"])
+            invoke(TOOL, "install-runtime", "--pin", "0" * 64, expected=2)
+            self.assertEqual(list(Path(data_home).iterdir()), [])
+            command = ("install-runtime", "--pin", pin)
+            runtime = Path(invoke(TOOL, *command, expected=0).strip())
+            self.assertEqual(runtime.name, pin)
+            self.assertEqual(invoke(TOOL, *command, expected=0).strip(), str(runtime))
+            failed = json.loads(invoke(launcher, "verify", "--json", expected=1))
+            self.assertEqual(failed["checks"][0]["id"], "result")
+            self.put("result.txt", "ok")
+            passed = json.loads(invoke(launcher, "verify", "--json", expected=0))
+            self.assertEqual(passed["provenance"]["runner_sha256"], pin)
+            self.assertEqual(
+                json.loads(invoke(launcher, "init", "--json", expected=0))["files"], []
+            )
+            # Two projects can advance independently. Roll back by restoring the old pin.
+            release = Path(data_home) / "next-release"
+            shutil.copytree(runtime, release)
+            with (release / ".quality/ts-imports.cjs").open("a") as file:
+                file.write("\n// next release\n")
+            next_runtime = Path(
+                invoke(release / "quality", "install-runtime", expected=0).strip()
+            )
+            self.assertNotEqual(next_runtime.name, pin)
+            self.put(".quality-version", next_runtime.name + "\n")
+            upgraded = json.loads(invoke(launcher, "verify", "--json", expected=0))
+            self.assertEqual(upgraded["provenance"]["runner_sha256"], next_runtime.name)
+            self.put(".quality-version", pin + "\n")
+            restored = json.loads(invoke(launcher, "verify", "--json", expected=0))
+            self.assertEqual(restored["provenance"]["runner_sha256"], pin)
+            self.put(".quality-version", "../unknown")
+            self.assertIn(
+                ".quality-version", invoke(launcher, "verify", "--json", expected=2)
+            )
+            self.put(".quality-version", pin + "\n")
+            with (runtime / ".quality/ts-imports.cjs").open("a") as file:
+                file.write("\n")
+            mismatch = json.loads(invoke(launcher, "verify", "--json", expected=2))
+            self.assertIn("runner digest mismatch", mismatch["detail"])
+            self.assertEqual(mismatch["checks"], [])
+            invoke(TOOL, *command, expected=2)
 
 
 if __name__ == "__main__":

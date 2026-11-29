@@ -13,7 +13,12 @@ from pathlib import PurePosixPath
 from rule_packs import adapter_applies
 from setup import FILES
 
-INFRASTRUCTURE = {*FILES, "quality.json", ".github/workflows/quality.yml"}
+INFRASTRUCTURE = {
+    *FILES,
+    "quality.json",
+    ".quality-version",
+    ".github/workflows/quality.yml",
+}
 
 CODE_EXTENSIONS = {
     ".py",

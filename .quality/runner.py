@@ -25,7 +25,7 @@ from pattern_catalog import RULES
 from patterns import evaluate, renamed_paths
 from replay import relative_path, run_live
 from rule_packs import validate_adapter
-from setup import install, runner_digest
+from setup import install, install_runtime, runner_digest
 
 FIELDS = {
     "command": {"argv", "cwd", "timeout", "applies_to"},
@@ -180,7 +180,15 @@ def git_state(root):
         return None, None
 
 
-def verify(root, json_output, phase, base=None, summary_path=None, check_writes=False):
+def verify(
+    root,
+    runner_sha256,
+    json_output,
+    phase,
+    base=None,
+    summary_path=None,
+    check_writes=False,
+):
     if summary_path and base is None:
         raise ValueError("--summary requires --base")
     raw = (root / "quality.json").read_bytes()
@@ -194,7 +202,7 @@ def verify(root, json_output, phase, base=None, summary_path=None, check_writes=
         "provenance": {
             "policy_version": policy["version"],
             "policy_sha256": hashlib.sha256(raw).hexdigest(),
-            "runner_sha256": runner_digest(root),
+            "runner_sha256": runner_sha256,
         },
         "status": "passed",
         "checks": [],
@@ -352,11 +360,23 @@ def verify(root, json_output, phase, base=None, summary_path=None, check_writes=
     return 0 if report["status"] == "passed" else 1
 
 
-def main(root):
+def main(distribution):
     parser = argparse.ArgumentParser(
         description="Run the verification policy owned by this repository."
     )
+    parser.add_argument(
+        "--project", type=Path, help="directory containing the project policy"
+    )
+    parser.add_argument(
+        "--pin", help="require this runner SHA-256 before running the policy"
+    )
     sub = parser.add_subparsers(dest="action", required=True)
+    runtime = sub.add_parser(
+        "install-runtime", help="install this runner once for thin repositories"
+    )
+    runtime.add_argument(
+        "--pin", dest="install_pin", help="require a specific runner SHA-256"
+    )
     for name, help_text in (
         ("verify", "run every required check"),
         ("bootstrap", "prepare project dependencies"),
@@ -378,7 +398,12 @@ def main(root):
                 help="append the change report to a Markdown file",
             )
     init = sub.add_parser("init", help="set up the verifier in another checkout")
-    init.add_argument("directory", type=Path, nargs="?", default=Path.cwd())
+    init.add_argument("directory", type=Path, nargs="?")
+    init.add_argument(
+        "--thin",
+        action="store_true",
+        help="install a launcher pinned to a shared runtime",
+    )
     init.add_argument("--config", type=Path, help="use an explicit quality.json")
     init.add_argument("--dry-run", action="store_true")
     init.add_argument(
@@ -407,7 +432,7 @@ def main(root):
     inspect = sub.add_parser(
         "inspect", help="inspect native checks and CI declarations without running them"
     )
-    inspect.add_argument("directory", type=Path, nargs="?", default=Path.cwd())
+    inspect.add_argument("directory", type=Path, nargs="?")
     inspect.add_argument(
         "--json", action="store_true", help="emit the structured inventory"
     )
@@ -418,21 +443,29 @@ def main(root):
     replay.add_argument(
         "--repo",
         type=Path,
-        default=root,
         help="project directory within a local Git checkout",
     )
     replay.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
+        root = args.project.resolve() if args.project else distribution
+        pin = runner_digest(distribution)
+        for expected in (args.pin, getattr(args, "install_pin", None)):
+            if expected is not None and expected != pin:
+                raise ValueError(
+                    f"runner digest mismatch: expected {expected}, found {pin}"
+                )
+        if args.action == "install-runtime":
+            print(install_runtime(distribution, pin))
+            return 0
         if args.action == "replay":
             from replay import render_replay, replay_case
 
             raw = args.case.read_bytes()
             case = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
-            runner_sha256 = runner_digest(root)
-            report = replay_case(args.repo.resolve(), case)
+            report = replay_case((args.repo or root).resolve(), case)
             report.update(
-                case_sha256=hashlib.sha256(raw).hexdigest(), runner_sha256=runner_sha256
+                case_sha256=hashlib.sha256(raw).hexdigest(), runner_sha256=pin
             )
             print(
                 json.dumps(report, ensure_ascii=False)
@@ -443,15 +476,16 @@ def main(root):
         if args.action == "inspect":
             from inspection import inspect_repo, render_inspection
 
-            report = inspect_repo(args.directory)
+            report = inspect_repo(args.directory or args.project or Path.cwd())
             print(
                 json.dumps(report, indent=2) if args.json else render_inspection(report)
             )
             return 0
         if args.action == "init":
             install(
-                root,
-                args.directory,
+                distribution,
+                pin,
+                args.directory or args.project or Path.cwd(),
                 args.config,
                 args.dry_run,
                 validate,
@@ -459,10 +493,12 @@ def main(root):
                 args.enable_check,
                 args.enable_intent,
                 args.rule_pack,
+                thin=args.thin or bool(args.pin),
             )
             return 0
         return verify(
             root,
+            pin,
             args.json,
             args.action,
             getattr(args, "base", None),

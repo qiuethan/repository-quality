@@ -47,6 +47,71 @@ def runner_digest(root):
     return hashlib.sha256(json.dumps(files, separators=(",", ":")).encode()).hexdigest()
 
 
+def runtime_store():
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    if not data.is_absolute():
+        data = Path.home() / ".local/share"
+    return data / "repository-quality/runners"
+
+
+def install_runtime(origin, pin):
+    store = runtime_store()
+    destination = store / pin
+    if not destination.exists():
+        store.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=store) as tmp:
+            staged = Path(tmp) / "runtime"
+            staged.mkdir(mode=0o700)
+            for name in FILES:
+                create_file(
+                    staged / name, (origin / name).read_bytes(), name == "quality"
+                )
+            if runner_digest(staged) != pin:
+                raise ValueError(
+                    "runner changed during installation; retry from a stable checkout"
+                )
+            try:
+                staged.rename(destination)
+            except OSError:
+                if not destination.is_dir():
+                    raise
+    if runner_digest(destination) != pin:
+        raise ValueError(f"stored runner differs from its pin: {destination}")
+    return destination
+
+
+# Keep this launcher standalone. The consumer needs only Python to find its pin.
+THIN_LAUNCHER = """#!/usr/bin/env python3
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+def fail(detail):
+    if "--json" in sys.argv[1:]:
+        print(json.dumps(dict(version=1, status="error", checks=[], detail=detail)))
+    else:
+        print(detail, file=sys.stderr)
+    sys.exit(2)
+
+project = Path(__file__).resolve().parent
+try:
+    pin = (project / ".quality-version").read_text(encoding="ascii").strip()
+except (OSError, UnicodeError) as error:
+    fail(f"Cannot read .quality-version: {error}")
+if not re.fullmatch("[0-9a-f]{64}", pin):
+    fail("Expected a runner SHA-256 in .quality-version")
+data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+if not data.is_absolute():
+    data = Path.home() / ".local/share"
+runner = data / "repository-quality/runners" / pin / "quality"
+if not runner.is_file():
+    fail(f"Missing verification runtime. From its matching release run ./quality install-runtime --pin {pin}")
+os.execv(sys.executable, [sys.executable, "-I", str(runner), "--project", str(project), "--pin", pin, *sys.argv[1:]])
+"""
+
+
 GUIDE = "# Repository verification\n\nRun `./quality verify` before submitting a change. Required checks are listed in `quality.json`.\n"
 WORKFLOW = """name: Repository quality
 on:
@@ -225,6 +290,7 @@ def render_plan(report, dry_run):
 
 def install(
     origin,
+    pin,
     target,
     requested,
     dry_run,
@@ -233,11 +299,19 @@ def install(
     enable=(),
     intents=(),
     packs=(),
+    thin=False,
 ):
     target = target.resolve()
     inventory = inspect_repo(target)
     proposed, decisions = adoption(target, inventory)
-    contents = {name: (origin / name).read_bytes() for name in FILES}
+    launcher = THIN_LAUNCHER.encode()
+    existing = managed_path(target, "quality")
+    thin = thin or (existing.is_file() and existing.read_bytes() == launcher)
+    contents = (
+        {"quality": launcher, ".quality-version": (pin + "\n").encode()}
+        if thin
+        else {name: (origin / name).read_bytes() for name in FILES}
+    )
     config = managed_path(target, "quality.json")
     if requested:
         policy_source = "explicit"
@@ -302,7 +376,18 @@ def install(
             if item["decision"] in {"required", "bootstrap"}:
                 item["decision"] = "candidate"
                 item["reason"] += "; effective policy is " + policy_source
-    ci_action, reason = workflow_plan(target, inventory)
+    if thin:
+        ci_action = "preserve"
+        reason = "Provision the pinned runtime in CI before integrating the verifier."
+        integration = dict(
+            status="review",
+            hosted_enforcement="unverified",
+            candidates=[],
+            reason=reason,
+        )
+    else:
+        ci_action, reason = workflow_plan(target, inventory)
+        integration = integration_preview(inventory, manifest, ci_action)
     if ci_action == "create":
         contents[WORKFLOW_PATH] = WORKFLOW.encode()
     guide = managed_path(target, "AGENTS.md")
@@ -364,6 +449,7 @@ def install(
         "phase": "init",
         "head": inventory["head"],
         "execution": "unverified",
+        "runtime": {"mode": "thin" if thin else "vendored", "sha256": pin},
         "files": files,
         "policy_source": policy_source,
         "policy": manifest,
@@ -372,7 +458,7 @@ def install(
             "action": ci_action,
             "reason": reason,
             "workflows": inventory["workflows"],
-            "integration": integration_preview(inventory, manifest, ci_action),
+            "integration": integration,
             "hosted_settings_changes": [],
         },
         "gaps": inventory["gaps"],
