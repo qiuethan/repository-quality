@@ -102,6 +102,7 @@ Select a quality policy by intent. The installer finds applicable analyzers, pre
 | `broad-suppression` | Ruff PGH004 flags blanket Python suppressions. ESLint flags unpaired disable directives in JavaScript and TypeScript. | Review |
 | `focused-tests` | The Jest rule detects focused tests and suites. | Block |
 | `unhandled-async` | Typed ESLint detects floating TypeScript promises. | Review |
+| `protected-fields` | The TypeScript compiler identifies direct Supabase row writes that include a protected field or forward an object with unknown keys. Covers existing code on every run. | Block |
 
 Repeat `--enable-intent` to combine policies. Use `--enable-check ID` for one detector. The preview identifies each selected detector and its scope. An intent with no applicable detector produces a setup error. Install the listed analyzers using the project's normal bootstrap. [Git diff checks](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---check) · [ShellCheck SC2155](https://www.shellcheck.net/wiki/SC2155) · [Ruff S110](https://docs.astral.sh/ruff/rules/try-except-pass/)
 
@@ -113,9 +114,25 @@ Repeat `--enable-intent` to combine policies. Use `--enable-check ID` for one de
 
 The installer discovers packs from matching basenames such as `*.go` or `Dockerfile`. It reads them as data during preview. Once selected, the adapter definition lives in `quality.json`, so verification works without the shared pack file. Its command must be available in the target repo's environment. Relative script arguments resolve from `cwd`. At verification time, `{files}` expands into separate arguments for selected files. The command writes Checkstyle XML to stdout, either directly or through a project-owned wrapper. The report must include a file entry for each input, including clean files. Each diagnostic needs a positive line number and a message. Exit 0 accepts the report, exit 1 requires reported diagnostics, and other exits or malformed reports indicate incomplete analysis. The rule's review or block mode controls how that affects verification. A check can cover an unfamiliar file type without a change to the verifier.
 
-Locally, `./quality verify` checks staged, unstaged and nonignored untracked changes against `HEAD`. **Use `./quality verify --base origin/main` to include committed branch changes.** Existing PR jobs need the target history and the target revision as their base. Only findings touching added or edited lines in the selected directory are reported. A pre-existing finding can surface when its offending line is edited. Jest selection covers conventional test names and directories. A pure staged rename within scope keeps its prior lines. Missing tools and parse failures produce an explicit incomplete-analysis result. Use `mode: "block"` to fail on findings or incomplete analysis, or `"review"` to keep them visible as warnings. These lint rules supply no behavioral coverage for unmapped source files.
+For changed-line lint rules, `./quality verify` checks staged, unstaged and nonignored untracked changes against `HEAD`. **Use `./quality verify --base origin/main` to include committed branch changes.** Existing PR jobs need the target history and the target revision as their base. Only findings touching added or edited lines in the selected directory are reported. A pre-existing finding can surface when its offending line is edited. Jest selection covers conventional test names and directories. A pure staged rename within scope keeps its prior lines. Missing tools and parse failures produce an explicit incomplete-analysis result. Use `mode: "block"` to fail on findings or incomplete analysis, or `"review"` to keep them visible as warnings. These lint rules supply no behavioral coverage for unmapped source files.
 
 For a recurring project-specific defect, keep a [replay case](#replay-historical-defects) in `regressions/*.json`. The preview shows the historical proof command and offers a live regression check once the named fixtures exist. That check runs the recipe's focused command on the working tree and requires both exit zero and its expected output markers. Put setup in the project's bootstrap. Use `./quality replay regressions/<case>.json` separately to establish the historical failure and passing control.
+
+### Check who can write a protected field
+
+For a field that only privileged users may set, install a source check and a database grant check. For example, the following previews a policy for the `admin` field on a sample profiles table. Run it again without `--dry-run` to install. Both checks run from the repository's usual `./quality verify` entry point.
+
+```sh
+./quality init --thin /path/to/repo --dry-run \
+  --enable-intent protected-fields \
+  --deny-column-write public profiles admin anon \
+  --deny-column-write public profiles admin authenticated
+```
+
+* **Source check.** The installer discovers TypeScript projects with a Supabase client dependency. In `quality.json`, set `fields` to the sensitive keys for that project (defaults are `admin`, `is_admin`, and `isAdmin`). Set optional `source` relative to the check's `cwd` to scope it to ordinary-user code. The scanner resolves direct SDK `insert`, `update`, and `upsert` calls, including batch literals. It flags protected keys and keys it cannot enumerate at the call site. An object assembled safely elsewhere can therefore need review. It reports file and line for each finding and returns an error when it resolves zero writes. Raw HTTP, RPCs, and calls with unresolved receivers are outside its coverage.
+* **Database grant check.** Use `--deny-column-write SCHEMA TABLE COLUMN ROLE` in any PostgreSQL-backed repository, regardless of application language. Run `QUALITY_PG_SERVICE=staging_audit ./quality verify` in a trusted checkout with `psql` and that libpq service configured. The check reads system catalogs in a read-only transaction and reports each effective `INSERT` or `UPDATE` grant, including table-wide, inherited, and public grants. Missing connection details, roles, tables, or columns make verification incomplete and return a nonzero exit. This policy measures grants on the named database. RLS, triggers, and privileged functions need separate behavioral evidence. Keep database credentials outside the repository and untrusted PR jobs. [Supabase column privileges](https://supabase.com/docs/guides/database/postgres/column-level-security) · [PostgreSQL privilege inquiry functions](https://www.postgresql.org/docs/current/functions-info.html)
+
+The verifier’s GitHub Actions suite runs the PostgreSQL controls. Contributors can run them locally with `QUALITY_TEST_POSTGRES_IMAGE=postgres:17-alpine ./quality verify` and a local Docker engine. The fixture creates an isolated database and exercises the catalog query before and after changing grants.
 
 ### Preview integration with existing CI
 
@@ -193,6 +210,8 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 | `artifact` | `path` names a nonempty regular file. Set `sha256` to require the exact approved bytes. A checkpoint presence check alone says nothing about model accuracy. |
 | `imports` | The scanner finds files in `source` and rejects static imports into any `forbid` path. Both scanners can allow specific existing imports through a reviewed baseline. Missing paths, empty source coverage, syntax errors, and unsupported languages fail the check. |
 | `anti-pattern` | A selected native rule examines changed lines in its package. The report includes the base revision, file count, findings and analysis errors. |
+| `protected-writes` | Direct Supabase writes resolved in the scoped TypeScript project explicitly select fields and omit configured protected keys. |
+| `postgres-column-grants` | PostgreSQL catalog evidence shows every configured role lacks both direct write privileges on every named column. |
 | `regression` | The focused command in the named project case runs against current files, exits zero and emits every expected success marker. |
 
 `command` and `junit` accept `cwd` and a timeout in seconds (default 300). Arguments are passed directly to the executable. `{python}` selects the interpreter running the launcher. Activate the project's virtual environment before starting, or invoke `path/to/python quality verify`. Treat policy commands as project code and run untrusted pull requests with restricted credentials.

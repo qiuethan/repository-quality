@@ -6,6 +6,12 @@
   ],
   "checks": [
     {
+      "id": "protected-write-tests",
+      "kind": "command",
+      "argv": ["{python}", "tests/test_authorization.py"],
+      "applies_to": [".quality/authorization.py", ".quality/protected-writes.cjs", ".quality/pattern_catalog.py", ".quality/setup.py", ".quality/runner.py", "tests/test_authorization.py", "tests/typescript"]
+    },
+    {
       "id": "anti-pattern-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_patterns.py"],

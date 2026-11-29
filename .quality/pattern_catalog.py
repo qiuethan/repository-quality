@@ -231,6 +231,58 @@ def regression_candidate(files, source, checks, used):
     }
 
 
+def protected_write_candidate(files, path, checks, used):
+    if path.name != "package.json" or not files.path(path.parent / "tsconfig.json"):
+        return None
+    data = json.loads(files.read(path))
+    deps = {
+        key
+        for group in ("dependencies", "devDependencies", "peerDependencies")
+        for key in data.get(group, {})
+    }
+    if not deps.intersection(
+        {"@supabase/supabase-js", "@supabase/postgrest-js", "@supabase/ssr"}
+    ):
+        return None
+    cwd = str(path.parent)
+    existing = next(
+        (
+            c
+            for c in checks
+            if c["kind"] == "protected-writes"
+            and Path(c.get("cwd", ".")) == path.parent
+        ),
+        None,
+    )
+    check = existing or {
+        "id": unique_id(
+            used, "protected-writes" if cwd == "." else f"{cwd}-protected-writes"
+        ),
+        "kind": "protected-writes",
+        "cwd": cwd,
+        "fields": ["admin", "is_admin", "isAdmin"],
+    }
+    return {
+        "id": check["id"],
+        "intent": "protected-fields",
+        "provider": "typescript-program",
+        "rule": "supabase/protected-writes",
+        "cwd": cwd,
+        "file_scope": "all JS/TS sources selected by tsconfig",
+        "policy_state": "block" if existing else "not-configured",
+        "native_evidence": {
+            "status": "unverified",
+            "detail": "Supabase dependency detected. Database enforcement requires separate catalog evidence.",
+        },
+        "prerequisites": ["Project TypeScript compiler and Supabase SDK installed"],
+        "accepted": "Construct a row from explicitly permitted fields.",
+        "rejected": "Passing an opaque input object or a protected field to a row write.",
+        "edit": None
+        if existing
+        else {"op": "add", "path": "/checks/-", "value": check},
+    }
+
+
 def preview(root, manifests, policy, notes, pack_rules):
     files = Sources(root)
     checks = policy["checks"]
@@ -240,16 +292,19 @@ def preview(root, manifests, policy, notes, pack_rules):
         for c in checks
         if c["kind"] == "anti-pattern"
     }
+    rows = []
     candidates = set(configured) | set(pack_rules) | {(Path("."), CONFLICT)}
     for name in manifests:
         try:
             path = Path(name)
+            protected = protected_write_candidate(files, path, checks, used)
+            if protected:
+                rows.append(protected)
             candidates.update(
                 (path.parent, rule) for rule in candidate_rules(files, path)
             )
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             notes.append(f"Could not preview anti-pattern rules for {name}: {exc}")
-    rows = []
     for scope, rule in sorted(candidates):
         spec = configured.get((scope, rule)) or pack_rules.get((scope, rule))
         adapter = spec.get("checkstyle") if spec else None
