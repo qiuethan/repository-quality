@@ -40,6 +40,33 @@ Selection starts with a root `make check` when the inspected recipes qualify. Ot
 
 An empty policy fails verification. Supply an explicit policy with `--config path/to/quality.json` to install your own selection. An existing policy takes precedence over inferred candidates.
 
+### Install from a private release
+
+In a project set up for a release, a contributor or agent runs one command from the project root.
+
+```sh
+./quality verify
+```
+
+On first use the launcher reads the GitHub release tag from `.quality-release`, downloads the runtime using `gh`, checks the runtime's contents against the SHA-256 in `.quality-version`, and installs that version for the current account. This requires Python 3.9+ and a GitHub CLI login with read access to `qiuethan/repository-quality`. Later runs use the local cache. The project's own toolchains and dependencies still apply. Use `./quality bootstrap` first on a checkout that needs its declared dependencies installed.
+
+To onboard a repository from a release, a maintainer can download the runtime into a temporary directory. Run this from the target project's root on macOS or Linux.
+
+```sh
+release_dir=$(mktemp -d)
+gh release download v0.1.0 -R qiuethan/repository-quality -p repository-quality.zip -D "$release_dir"
+```
+
+Compare the archive's SHA-256 (`shasum -a 256 "$release_dir/repository-quality.zip"`) with the asset SHA-256 in the private release notes, then preview and apply the project setup.
+
+```sh
+unzip -q "$release_dir/repository-quality.zip" -d "$release_dir/runtime"
+"$release_dir/runtime/quality" init --release v0.1.0 . --dry-run
+"$release_dir/runtime/quality" init --release v0.1.0 .
+```
+
+Commit the launcher, both pin files, the policy and the guidance edits. Keep the release tag and runtime digest together when updating or rolling back. A tag or digest mismatch stops a fresh installation before running project checks. The release asset contains the runtime and its bundled license. Maintainers can reproduce it by running `python3 scripts/build_release.py /path/to/empty-directory` at the tagged source revision. [Private releases](https://github.com/qiuethan/repository-quality/releases)
+
 ### Share one private runtime across repositories
 
 Use a thin install when developers and agents have access to the verifier and the target repository should carry only its launcher, version pin, policy and guidance. From an authorized checkout of the verifier release, run the first command once per machine account. Preview and apply the remaining commands for each project.

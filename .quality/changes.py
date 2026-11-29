@@ -17,6 +17,7 @@ INFRASTRUCTURE = {
     *FILES,
     "quality.json",
     ".quality-version",
+    ".quality-release",
     ".github/workflows/quality.yml",
 }
 

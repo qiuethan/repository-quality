@@ -14,6 +14,7 @@ from inspection import inspect_repo
 from integration import integration_preview, render_integration
 from pattern_catalog import RULES, preview, render_preview
 from rule_packs import load_packs
+from thin import content_digest, runtime_store, validate_tag
 
 FILES = (
     "quality",
@@ -30,6 +31,7 @@ FILES = (
     ".quality/boundaries.py",
     ".quality/ts-imports.cjs",
     ".quality/setup.py",
+    ".quality/thin.py",
     ".quality/adoption.py",
     ".quality/inspection.py",
     ".quality/integration.py",
@@ -40,18 +42,7 @@ FILES = (
 
 
 def runner_digest(root):
-    files = [
-        (name, hashlib.sha256((root / name).read_bytes()).hexdigest())
-        for name in sorted(FILES)
-    ]
-    return hashlib.sha256(json.dumps(files, separators=(",", ":")).encode()).hexdigest()
-
-
-def runtime_store():
-    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    if not data.is_absolute():
-        data = Path.home() / ".local/share"
-    return data / "repository-quality/runners"
+    return content_digest({name: (root / name).read_bytes() for name in FILES})
 
 
 def install_runtime(origin, pin):
@@ -78,38 +69,6 @@ def install_runtime(origin, pin):
     if runner_digest(destination) != pin:
         raise ValueError(f"stored runner differs from its pin: {destination}")
     return destination
-
-
-# Keep this launcher standalone. The consumer needs only Python to find its pin.
-THIN_LAUNCHER = """#!/usr/bin/env python3
-import json
-import os
-import re
-import sys
-from pathlib import Path
-
-def fail(detail):
-    if "--json" in sys.argv[1:]:
-        print(json.dumps(dict(version=1, status="error", checks=[], detail=detail)))
-    else:
-        print(detail, file=sys.stderr)
-    sys.exit(2)
-
-project = Path(__file__).resolve().parent
-try:
-    pin = (project / ".quality-version").read_text(encoding="ascii").strip()
-except (OSError, UnicodeError) as error:
-    fail(f"Cannot read .quality-version: {error}")
-if not re.fullmatch("[0-9a-f]{64}", pin):
-    fail("Expected a runner SHA-256 in .quality-version")
-data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-if not data.is_absolute():
-    data = Path.home() / ".local/share"
-runner = data / "repository-quality/runners" / pin / "quality"
-if not runner.is_file():
-    fail(f"Missing verification runtime. From its matching release run ./quality install-runtime --pin {pin}")
-os.execv(sys.executable, [sys.executable, "-I", str(runner), "--project", str(project), "--pin", pin, *sys.argv[1:]])
-"""
 
 
 GUIDE = "# Repository verification\n\nRun `./quality verify` before submitting a change. Required checks are listed in `quality.json`.\n"
@@ -238,6 +197,11 @@ def render_plan(report, dry_run):
         lines.append(f"{verb} {file['path']}")
     if not lines:
         lines.append("Already installed. No files changed.")
+    runtime = report["runtime"]
+    if "release" in runtime:
+        lines.append(
+            f"First use fetches {runtime['release']} for runtime SHA-256 {runtime['sha256']}."
+        )
     lines.append(report["ci"]["reason"])
     lines.extend(render_integration(report["ci"]["integration"]))
     lines.append(f"Policy source: {report['policy_source']}. Execution unverified.")
@@ -300,18 +264,29 @@ def install(
     intents=(),
     packs=(),
     thin=False,
+    release=None,
 ):
     target = target.resolve()
     inventory = inspect_repo(target)
     proposed, decisions = adoption(target, inventory)
-    launcher = THIN_LAUNCHER.encode()
+    launcher = (origin / ".quality/thin.py").read_bytes()
     existing = managed_path(target, "quality")
-    thin = thin or (existing.is_file() and existing.read_bytes() == launcher)
+    thin = (
+        thin
+        or release is not None
+        or (existing.is_file() and existing.read_bytes() == launcher)
+    )
     contents = (
         {"quality": launcher, ".quality-version": (pin + "\n").encode()}
         if thin
         else {name: (origin / name).read_bytes() for name in FILES}
     )
+    if thin and release is None:
+        release_file = managed_path(target, ".quality-release")
+        if release_file.is_file():
+            release = release_file.read_text(encoding="ascii").strip()
+    if release is not None:
+        contents[".quality-release"] = (validate_tag(release) + "\n").encode()
     config = managed_path(target, "quality.json")
     if requested:
         policy_source = "explicit"
@@ -465,6 +440,8 @@ def install(
         "review": notes,
         "anti_patterns": candidates,
     }
+    if release is not None:
+        report["runtime"]["release"] = release
     if ci_action == "preserve" and any(
         c["kind"] == "anti-pattern" for c in manifest["checks"]
     ):

@@ -404,6 +404,11 @@ def main(distribution):
         action="store_true",
         help="install a launcher pinned to a shared runtime",
     )
+    init.add_argument(
+        "--release",
+        metavar="TAG",
+        help="install a thin launcher that fetches its pinned private release on first use",
+    )
     init.add_argument("--config", type=Path, help="use an explicit quality.json")
     init.add_argument("--dry-run", action="store_true")
     init.add_argument(
@@ -494,6 +499,7 @@ def main(distribution):
                 args.enable_intent,
                 args.rule_pack,
                 thin=args.thin or bool(args.pin),
+                release=args.release,
             )
             return 0
         return verify(
