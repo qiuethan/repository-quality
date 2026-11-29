@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bootstrap": [
+    {"id": "cpu-dependencies", "kind": "command", "argv": ["{python}", "-m", "pip", "install", "torch", "torchvision", "hydra-core", "pytest", "numpy"]}
+  ],
+  "checks": [
+    {"id": "trained-checkpoint", "kind": "artifact", "path": "best_model.pt"},
+    {"id": "cpu-smoke", "kind": "junit", "applies_to": ["src/models.py", "src/utils.py", "configs", "tests/test_smoke.py"], "argv": ["{python}", "-m", "pytest", "tests/test_smoke.py", "-k", "not cifar", "--junitxml={junit}"]}
+  ]
+}

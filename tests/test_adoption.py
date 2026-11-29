@@ -1,0 +1,371 @@
+"""Exercise discovery, preview and repeat installation through the public launcher."""
+
+import hashlib
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOL = Path(__file__).resolve().parents[1] / "quality"
+
+
+class AdoptionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name).resolve()
+
+    def put(self, path, text):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def plan(self, *args):
+        proc = subprocess.run(
+            [TOOL, "init", self.repo, "--json", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def snapshot(self):
+        return {
+            p.relative_to(self.repo).as_posix(): (
+                hashlib.sha256(p.read_bytes()).hexdigest(),
+                p.stat().st_mode & 0o777,
+            )
+            for p in self.repo.rglob("*")
+            if p.is_file()
+        }
+
+    def test_cargo_adoption_follows_the_declared_pr_command_and_directory(self):
+        self.put("engine/Cargo.toml", '[package]\nname = "engine"\nversion = "0.1.0"\n')
+        self.put("engine/Cargo.lock", "version = 4\n")
+        self.put("engine/src/lib.rs", "pub fn answer() -> i32 { 42 }\n")
+        self.put("other/Cargo.toml", '[package]\nname = "other"\nversion = "0.1.0"\n')
+        workflow = """on: pull_request
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: engine}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --offline
+"""
+        self.put(".github/workflows/rust.yml", workflow)
+        plan = self.plan("--dry-run")
+        checks = plan["policy"]["checks"]
+        self.assertEqual(
+            [(c.get("cwd"), c["argv"]) for c in checks],
+            [("engine", ["cargo", "test", "--locked", "--offline"])],
+        )
+        self.assertIn("engine/src", checks[0]["applies_to"])
+        for review in (
+            workflow.replace("--offline", "--no-run"),
+            workflow.replace("--offline", "-- --list"),
+            workflow.replace("on: pull_request", "on: push"),
+            workflow.replace(
+                "    runs-on:", "    env: {CUSTOM_TEST_DB: service}\n    runs-on:"
+            ),
+            workflow + "        continue-on-error: true\n",
+        ):
+            with self.subTest(review=review):
+                self.put(".github/workflows/rust.yml", review)
+                self.assertEqual(self.plan("--dry-run")["policy"]["checks"], [])
+
+    def test_ci_preview_reuses_the_ordered_steps_and_propagates_the_gate_exit(self):
+        self.put("expected", "42\n")
+        self.put("actual", "wrong\n")
+        self.put("Makefile", "check:\n\t@cmp actual expected\n")
+        self.put("client/package.json", '{"scripts":{"test":"jest"}}')
+        self.put(
+            "quality.json",
+            json.dumps(
+                {
+                    "version": 1,
+                    "checks": [
+                        {
+                            "id": "unit",
+                            "kind": "command",
+                            "cwd": "client",
+                            "argv": ["npm", "run", "test"],
+                        },
+                        {"id": "result", "kind": "command", "argv": ["make", "check"]},
+                    ],
+                }
+            ),
+        )
+        binary = self.repo / "client/node_modules/.bin/jest"
+        self.put("client/node_modules/.bin/jest", "#!/bin/sh\nexit 0\n")
+        binary.chmod(0o755)
+        source = ".github/workflows/pr.yml"
+        self.put(
+            source,
+            """on: [pull_request, merge_group]
+jobs:
+  build:
+    name: Project verification
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: client}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test
+      - run: make check
+        working-directory: .
+      - run: npm run build
+        env: {PROJECT_TOKEN: private-value}
+""",
+        )
+        before = self.snapshot()
+        report = self.plan("--dry-run")
+        self.assertEqual(self.snapshot(), before)
+        preview = report["ci"].get("integration", {})
+        self.assertEqual(preview.get("status"), "proposed")
+        self.assertEqual(
+            preview["candidates"][0].get("job_name"), "Project verification"
+        )
+        edit = preview["edit"]
+        self.assertEqual(
+            (edit["workflow"], edit["job"], edit["replace_steps"]),
+            (source, "build", [2, 3]),
+        )
+        self.assertEqual(edit["workflow_sha256"], before[source][0])
+        self.assertNotIn("private-value", json.dumps(report))
+        self.assertEqual(self.plan()["ci"]["integration"], preview)
+        self.assertEqual(before[source], self.snapshot()[source])
+        step = edit["step"]
+        for actual, expected_exit in (("wrong", 1), ("42", 0)):
+            self.put("actual", actual + "\n")
+            run = subprocess.run(
+                [step["shell"], "-eo", "pipefail", "-c", step["run"]],
+                cwd=self.repo / step["working-directory"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(run.returncode, expected_exit, run.stdout + run.stderr)
+            self.assertIn("Running result", run.stdout)
+
+    def test_ci_preview_requires_direct_unconditional_equivalence(self):
+        self.put(
+            "quality.json",
+            '{"version":1,"checks":[{"id":"unit","kind":"command","argv":["npm","run","test"]}]}',
+        )
+        source = ".github/workflows/pr.yml"
+        for body, status in [
+            ("- run: ./quality verify", "declared"),
+            ("- run: ./quality verify | tail -10", "review"),
+            ("- run: npm test || true", "review"),
+            ("- run: npm test\n  continue-on-error: true", "review"),
+            ("- run: npm test\n  if: github.event_name == 'push'", "review"),
+            ("- run: npm test\n  id: referenced-output", "review"),
+            ("- run: npm test\n  env: {CUSTOM: value}", "review"),
+            ("- run: npm test\n  working-directory: service", "review"),
+            ("- run: npm run test --if-present", "review"),
+        ]:
+            with self.subTest(body=body):
+                steps = "\n".join("      " + line for line in body.splitlines())
+                self.put(
+                    source,
+                    "on: pull_request\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"
+                    + steps,
+                )
+                plan = self.plan("--dry-run")["ci"].get("integration", {})
+                self.assertEqual(plan.get("status"), status)
+                self.assertNotIn("edit", plan)
+                if "|| true" in body:
+                    self.assertTrue(
+                        any(
+                            "exit status" in reason
+                            for job in plan["candidates"]
+                            for reason in job["reasons"]
+                        )
+                    )
+
+    def test_ci_preview_does_not_choose_between_jobs_or_drop_disjoint_steps(self):
+        self.put(
+            "quality.json",
+            '{"version":1,"checks":[{"id":"lint","kind":"command","argv":["npm","run","lint"]},{"id":"unit","kind":"command","argv":["npm","test"]}]}',
+        )
+        source = ".github/workflows/test.yml"
+        normal = "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm run lint\n      - run: npm test\n"
+        for spec in [
+            "on: pull_request\njobs:\n  first:\n" + normal + "  second:\n" + normal,
+            "on: pull_request\njobs:\n  first:\n"
+            + normal.replace("- run: npm test", "- run: npm ci\n      - run: npm test"),
+            "on: pull_request\njobs:\n  first:\n    continue-on-error: true\n" + normal,
+            "on: {pull_request: {paths: ['app/**']}}\njobs:\n  first:\n" + normal,
+            "on: pull_request\njobs:\n  first:\n"
+            + normal.replace(
+                "- uses: actions/checkout@v4",
+                "- uses: actions/checkout@v4\n        with: {ref: main}",
+            ),
+        ]:
+            with self.subTest(spec=spec):
+                self.put(source, spec)
+                plan = self.plan("--dry-run")["ci"]["integration"]
+                self.assertEqual(plan["status"], "review")
+                self.assertNotIn("edit", plan)
+
+    def test_preview_matches_installed_bytes_and_leaves_guarded_build_in_ci(self):
+        self.put(
+            "client/package.json",
+            json.dumps(
+                {
+                    "scripts": {
+                        "build": "next build",
+                        "test": "jest",
+                        "lint": "eslint .",
+                        "lint:fix": "eslint --fix .",
+                        "test:cms": "node --test cms.test.mjs",
+                    }
+                }
+            ),
+        )
+        self.put("client/package-lock.json", "{}")
+        self.put("client/.nvmrc", "24")
+        self.put("AGENTS.md", "Project guidance\n")
+        self.put("readme.md", "Website documentation\n")
+        self.put(
+            ".github/workflows/ci.yml",
+            """
+on: [pull_request, merge_group]
+jobs:
+  check:
+    defaults: {run: {working-directory: client}}
+    steps:
+      - run: npm test
+      - run: |
+          node verify-db.mjs
+          npm run build
+        env: {DATABASE: private-value}
+""",
+        )
+        before = self.snapshot()
+        preview = self.plan("--dry-run")
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.plan(), preview)
+        self.assertEqual(preview["ci"]["action"], "preserve")
+        self.assertEqual(
+            {tuple(c["argv"]) for c in preview["policy"]["checks"]},
+            {("npm", "run", "lint"), ("npm", "run", "test")},
+        )
+        self.assertEqual(preview["policy"]["bootstrap"][0]["cwd"], "client")
+        self.assertEqual(
+            preview["ci"]["workflows"][0]["jobs"][0]["steps"][1]["commands"],
+            ["node verify-db.mjs", "npm run build"],
+        )
+        self.assertNotIn("private-value", json.dumps(preview))
+        by_cmd = {d["command"]: d for d in preview["discovery"]}
+        self.assertEqual(by_cmd["npm run build"]["decision"], "existing-ci")
+        self.assertEqual(by_cmd["npm run test"]["ci_steps"][0]["step"], 1)
+        self.assertIn(
+            "Node 24 (client/.nvmrc)", by_cmd["npm run lint"]["prerequisites"]
+        )
+        after = self.snapshot()
+        self.assertTrue(
+            (self.repo / "readme.md").read_text().startswith("Website documentation\n")
+        )
+        self.assertIn("./quality verify", (self.repo / "readme.md").read_text())
+        changed = {k for k in after if after[k] != before.get(k)}
+        self.assertEqual(changed, {f["path"] for f in preview["files"]})
+        for f in preview["files"]:
+            self.assertEqual(after[f["path"]][0], f["sha256"])
+            if "mode" in f:
+                self.assertEqual(after[f["path"]][1], int(f["mode"], 8))
+        self.assertEqual(self.plan()["files"], [])
+        self.assertEqual(self.snapshot(), after)
+
+    def test_masked_failures_fixes_wrappers_and_hooks_stay_out(self):
+        self.put("Makefile", "check: audit\naudit:\n\t-npm run lint\n")
+        self.put(
+            "package.json",
+            json.dumps(
+                {
+                    "scripts": {
+                        "test": "jest || true",
+                        "lint": "eslint . --fix",
+                        "build": "npm run hidden",
+                        "hidden": "tsc; exit 0",
+                        "typecheck": "tsc --noEmit",
+                        "pretypecheck": "node mutation.js",
+                    }
+                }
+            ),
+        )
+        report = self.plan("--dry-run")
+        self.assertEqual(report["policy"]["checks"], [])
+        self.assertTrue(all(d["decision"] == "review" for d in report["discovery"]))
+        for recipe in (
+            "false || true",
+            "npm test",
+            "@$(MAKE) unit\nunit:\n\tfalse || true",
+        ):
+            with self.subTest(recipe=recipe):
+                self.put("Makefile", "check: audit\naudit:\n\t" + recipe + "\n")
+                self.assertEqual(self.plan("--dry-run")["policy"]["checks"], [])
+
+    def test_fast_aggregate_does_not_install_component_tests_twice(self):
+        self.put(
+            "Makefile",
+            "check: test\ninstall:\n\tnpm ci\ntest:\n\tpytest --ignore=tests/test_db.py\n",
+        )
+        self.put("pytest.ini", "[pytest]")
+        self.put("bot/package.json", '{"scripts":{"test":"jest"}}')
+        report = self.plan("--dry-run")
+        self.assertEqual(
+            [c["argv"] for c in report["policy"]["checks"]], [["make", "check"]]
+        )
+        self.assertEqual(
+            [c["argv"] for c in report["policy"]["bootstrap"]], [["make", "install"]]
+        )
+        self.assertEqual(report["gaps"][0]["suite"], "tests/test_db.py")
+
+    def test_preserves_project_policy_and_workflow_at_managed_name(self):
+        self.put("package.json", '{"scripts":{"test":"jest"}}')
+        self.put(".github/workflows/quality.yml", "on: push\njobs: {}\n")
+        policy = {
+            "version": 1,
+            "checks": [
+                {"id": "owner", "kind": "command", "argv": ["node", "--version"]}
+            ],
+        }
+        self.put("quality.json", json.dumps(policy))
+        report = self.plan()
+        self.assertEqual(report["policy"], policy)
+        self.assertEqual(report["discovery"][0]["decision"], "candidate")
+        self.assertEqual(report["ci"]["action"], "preserve")
+        self.assertEqual(
+            (self.repo / ".github/workflows/quality.yml").read_text(),
+            "on: push\njobs: {}\n",
+        )
+
+    def test_installed_nested_check_rejects_broken_source(self):
+        self.put(
+            "lib/package.json", '{"scripts":{"build":"node --check src/example.js"}}'
+        )
+        self.put("lib/src/example.js", "const ok = 1;\n")
+        self.put("py/requirements-dev.txt", "pytest>=7\n")
+        self.put("py/tests/test_example.py", "def test_example(): pass\n")
+        discovered = self.plan("--dry-run")
+        self.assertIn("py.pytest", [c["id"] for c in discovered["policy"]["checks"]])
+        # Exercise the independently installable Node check without a Python dependency.
+        (self.repo / "py/requirements-dev.txt").unlink()
+        self.plan()
+        for source, expected in (("const ok = 1;", 0), ("const broken = ;", 1)):
+            self.put("lib/src/example.js", source)
+            proc = subprocess.run(
+                [self.repo / "quality", "verify", "--json"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["checks"][0]["id"], "lib.build")
+
+
+if __name__ == "__main__":
+    unittest.main()

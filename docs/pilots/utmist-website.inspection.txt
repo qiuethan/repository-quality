@@ -1,0 +1,86 @@
+Repository inspection at bcf5512606cc84b1022b021fa0b453d43482a36e
+Source declarations only. Execution unverified.
+Evidence to review: runtime-tests/cms-server-actions.test.ts — Dedicated test file outside the default Jest match
+  [client] npm run test:cms-actions
+[check] npm run build in client (client/package.json, .github/workflows/ci.yml#build)
+  Run the package-defined build script
+  tool_chain: payload generate:importmap, payload generate:types, next build
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc)
+[check] npm run lint in client (client/package.json, .github/workflows/ci.yml#build)
+  Run the package-defined lint script
+  tool_chain: eslint .
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc)
+[source-changing] npm run lint:fix in client (client/package.json, no direct CI invocation identified)
+  Run the package-defined lint:fix script
+  tool_chain: eslint . --fix
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc)
+[check] npm run typecheck in client (client/package.json, .github/workflows/ci.yml#build)
+  Run the package-defined typecheck script
+  tool_chain: next typegen, tsc --noEmit
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc)
+[check] npm run test in client (client/package.json, .github/workflows/ci.yml#build)
+  Run the package-defined test script
+  tool_chain: jest
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc)
+[review] npm run test:watch in client (client/package.json, no direct CI invocation identified)
+  Run the package-defined test:watch script
+  tool_chain: jest --watch
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc)
+[check] npm run test:coverage in client (client/package.json, no direct CI invocation identified)
+  Run the package-defined test:coverage script
+  tool_chain: jest --coverage
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc)
+[check] npm run test:unit in client (client/package.json, no direct CI invocation identified)
+  Run the package-defined test:unit script
+  tool_chain: jest tests/unit
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc)
+[check] npm run test:integration in client (client/package.json, no direct CI invocation identified)
+  Run the package-defined test:integration script
+  tool_chain: jest tests/integration
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc)
+[check] npm run test:cms-actions in client (client/package.json, no direct CI invocation identified)
+  Run the package-defined test:cms-actions script
+  tool_chain: node --test runtime-tests/cms-server-actions.test.ts
+  prerequisites: npm ci, Node 24.19.0 (client/.nvmrc), npm run build
+  runtime-tests/cms-server-actions.test.ts Payload's built-in language action obeys CMS off → on → off
+  Outside default Jest scope in client/jest.config.js
+.github/workflows/area-label-issues.yml (issues)
+.github/workflows/blocked-ready-automation.yml (issues, schedule, workflow_dispatch)
+.github/workflows/ci.yml (push, pull_request, merge_group)
+  build
+    environment keys: VERCEL_FLAGS_DISABLE_DEFINITION_EMBEDDING
+    node-version-file=client/.nvmrc
+    3. [client] npm ci
+    4. [client] npm run lint
+    5. [client] npm run typecheck
+    6. [client] npm test
+    7. [client] node --test ../scripts/verify-database-target.test.mjs
+    step 8 environment keys: NEXT_PUBLIC_GOOGLE_MAPS_API_KEY, NEXT_PUBLIC_SUPABASE_ANON_KEY, NEXT_PUBLIC_SUPABASE_URL, PAYLOAD_DATABASE_URI, PAYLOAD_SECRET
+    8. [client] node ../scripts/verify-database-target.mjs ci
+    8. [client] npm run build
+  preview (conditional)
+    environment keys: VERCEL_FLAGS_DISABLE_DEFINITION_EMBEDDING, VERCEL_ORG_ID, VERCEL_PROJECT_ID
+    node-version-file=client/.nvmrc
+    3. [client] npm install -g vercel@60.1.3
+    step 4 environment keys: VERCEL_TOKEN
+    4. Shell step requires source review
+  deploy (conditional)
+    environment keys: VERCEL_FLAGS_DISABLE_DEFINITION_EMBEDDING, VERCEL_ORG_ID, VERCEL_PROJECT_ID
+    node-version-file=client/.nvmrc
+    3. [client] npm install -g vercel
+    4. Shell step requires source review
+    step 5 environment keys: NEXT_PUBLIC_SITE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, NEXT_PUBLIC_SUPABASE_URL, PAYLOAD_DATABASE_URI, PAYLOAD_SECRET
+    5. Shell step requires source review
+    6. Shell step requires source review
+.github/workflows/pr-size-label.yml (pull_request_target)
+.github/workflows/ready-label-tests.yml (pull_request, workflow_dispatch)
+  test
+    node-version-file=client/.nvmrc
+    3. [.] node --test scripts/ready-label.test.mjs
+.github/workflows/taxonomy-consistency.yml (push, pull_request)
+  check
+    node-version-file=client/.nvmrc
+    3. [.] node scripts/check-taxonomy.mjs
+    step 4 environment keys: GH_TOKEN, REF, REPO
+    4. Shell step requires source review
+.github/workflows/zone-label.yml (pull_request_target)

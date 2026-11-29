@@ -1,0 +1,222 @@
+Repository inspection at 612bb7e6bedde672c061ca6c6514d575465278b3
+Source declarations only. Execution unverified.
+Evidence to review: tests/test_postgres_adapter.py — Suite explicitly excluded from Make targets
+  Candidate suite for .github/workflows/ci.yml#python-test: services/team-tracking/tests/test_postgres_adapter.py
+    Example tests: test_readiness_query, test_person_search_contract, test_create_and_get_person
+  Candidate suite for .github/workflows/ci.yml#verification-test: services/verification/tests/test_postgres_adapter.py
+    Example tests: test_roundtrip, test_create_replaces_per_subject, test_latest_unconsumed_for_email
+  Candidate suite for .github/workflows/ci.yml#documentation-system-test: services/documentation-system/tests/test_postgres_adapter.py
+    Example tests: test_retrieval_context_validation_precedes_database_access, test_chunk_validation_precedes_database_access, test_chunk_insert_failure_rolls_back_replacement
+  Candidate suite for .github/workflows/ci.yml#gateway-test: services/gateway/tests/test_postgres_adapter.py
+    Example tests: test_final_attempt_is_atomic_without_advisory_lock, test_login_quotas_survive_a_new_adapter, test_hourly_client_quota_survives_a_new_adapter
+[check] make check-node in . (Makefile, no direct CI invocation identified)
+  prerequisites: make install (declared setup target)
+[setup] make install in . (Makefile, no direct CI invocation identified)
+  Install every dependency (uv workspace + bot)
+[check] make test in . (Makefile, no direct CI invocation identified)
+  Fast suites only — no Docker, external network, or credentials (see test-full)
+  prerequisites: make install (declared setup target)
+  depends_on: test-readiness, test-release, test-promotion
+  excludes: tests/test_postgres_adapter.py
+[check] make test-full in . (Makefile, no direct CI invocation identified)
+  Collect all suites; DB opt-ins/setup still required (docs/DEVELOPMENT.md)
+  prerequisites: make install (declared setup target)
+  depends_on: test-readiness, test-release, test-promotion
+[check] make test-readiness in . (Makefile, no direct CI invocation identified)
+  Readiness checker regressions (fakes and a local HTTP server)
+  prerequisites: make install (declared setup target)
+  depends_on: check-node
+[check] make test-release in . (Makefile, no direct CI invocation identified)
+  Release version guard regressions and current VERSION validation
+  prerequisites: make install (declared setup target)
+  depends_on: check-node
+[check] make test-promotion in . (Makefile, no direct CI invocation identified)
+  Promotion/sync regressions (local Git repositories and fake GitHub)
+  prerequisites: make install (declared setup target)
+  depends_on: check-node
+[check] make lint in . (Makefile, no direct CI invocation identified)
+  Check lint + formatting everywhere (read-only — same gates as CI)
+  prerequisites: make install (declared setup target)
+[source-changing] make format in . (Makefile, no direct CI invocation identified)
+  Apply formatters and autofixes in place
+[check] make check in . (Makefile, no direct CI invocation identified)
+  Lint + labels + fast tests. Pre-push for most changes; see test-full
+  prerequisites: make install (declared setup target)
+  depends_on: lint, labels, test
+  excludes: tests/test_postgres_adapter.py
+[check] npm run test in discord-bot (discord-bot/package.json, .github/workflows/ci.yml#node-test)
+  Run the package-defined test script
+  tool_chain: node --test
+  prerequisites: npm ci
+[check] npm run lint in discord-bot (discord-bot/package.json, .github/workflows/ci.yml#node-test)
+  Run the package-defined lint script
+  tool_chain: eslint .
+  prerequisites: npm ci
+[source-changing] npm run lint:fix in discord-bot (discord-bot/package.json, no direct CI invocation identified)
+  Run the package-defined lint:fix script
+  tool_chain: eslint . --fix
+  prerequisites: npm ci
+[source-changing] npm run format in discord-bot (discord-bot/package.json, no direct CI invocation identified)
+  Run the package-defined format script
+  tool_chain: prettier --write "**/*.js"
+  prerequisites: npm ci
+[check] npm run format:check in discord-bot (discord-bot/package.json, .github/workflows/ci.yml#node-test)
+  Run the package-defined format:check script
+  tool_chain: prettier --check "**/*.js"
+  prerequisites: npm ci
+[check] uv run pytest in packages/auth (packages/auth/pyproject.toml, .github/workflows/ci.yml#auth-lib-test)
+  Run the configured pytest suite
+[check] uv run pytest in services/connectors (services/connectors/pyproject.toml, .github/workflows/ci.yml#connectors-test)
+  Run the configured pytest suite
+[check] uv run pytest in services/documentation-system (services/documentation-system/pyproject.toml, .github/workflows/ci.yml#documentation-system-test)
+  Run the configured pytest suite
+[check] uv run pytest in services/gateway (services/gateway/pyproject.toml, .github/workflows/ci.yml#gateway-test)
+  Run the configured pytest suite
+[check] uv run pytest in services/llm (services/llm/pyproject.toml, .github/workflows/ci.yml#llm-test)
+  Run the configured pytest suite
+[check] uv run pytest in services/meeting (services/meeting/pyproject.toml, .github/workflows/ci.yml#meeting-test)
+  Run the configured pytest suite
+[check] uv run pytest in services/team-tracking (services/team-tracking/pyproject.toml, .github/workflows/ci.yml#python-test)
+  Run the configured pytest suite
+[check] uv run pytest in services/verification (services/verification/pyproject.toml, .github/workflows/ci.yml#verification-test)
+  Run the configured pytest suite
+.github/workflows/area-label-issues.yml (issues)
+.github/workflows/blocked-ready-automation.yml (issues)
+.github/workflows/ci.yml (pull_request, push, merge_group)
+  python-test
+    services: postgres
+    environment keys: DATABASE_URL
+    3. [services/team-tracking] uv sync --extra dev
+    4. [services/team-tracking] uv run alembic upgrade head
+    5. [services/team-tracking] uv run pytest
+  python-lint
+    3. [services/team-tracking] uv sync --extra dev
+    4. [services/team-tracking] uv run ruff check .
+    5. [services/team-tracking] uv run ruff format --check .
+  auth-lib-test
+    3. [packages/auth] uv sync --extra dev
+    4. [packages/auth] uv run pytest
+    5. [packages/auth] uv run ruff check .
+    6. [packages/auth] uv run ruff format --check .
+  verification-test
+    services: postgres
+    environment keys: DATABASE_URL
+    3. [services/verification] uv sync --extra dev
+    4. [services/verification] uv run alembic upgrade head
+    5. [services/verification] uv run pytest
+    6. [services/verification] uv run ruff check .
+    7. [services/verification] uv run ruff format --check .
+  llm-test
+    3. [services/llm] uv sync --extra dev
+    4. [services/llm] uv run pytest
+    5. [services/llm] uv run ruff check .
+    6. [services/llm] uv run ruff format --check .
+  meeting-test
+    3. [services/meeting] uv sync --extra dev
+    4. [services/meeting] uv run pytest
+    5. [services/meeting] uv run ruff check .
+    6. [services/meeting] uv run ruff format --check .
+  connectors-test
+    3. [services/connectors] uv sync --extra dev
+    4. [services/connectors] uv run pytest
+    5. [services/connectors] uv run ruff check .
+    6. [services/connectors] uv run ruff format --check .
+  documentation-system-test
+    services: postgres
+    environment keys: DATABASE_URL, RUN_PG_MIGRATION_TESTS, RUN_PG_TESTS
+    3. [services/documentation-system] uv sync --extra dev
+    4. [services/documentation-system] uv run alembic upgrade head
+    5. [services/documentation-system] uv run pytest
+    6. [services/documentation-system] uv run ruff check .
+    7. [services/documentation-system] uv run ruff format --check .
+  gateway-test
+    services: postgres
+    environment keys: DATABASE_URL, GATEWAY_TEST_DATABASE_URL, RUN_PG_TESTS
+    3. [services/gateway] uv sync --extra dev
+    4. Shell step requires source review
+    5. [services/gateway] uv run alembic upgrade head
+    5. [services/gateway] uv run alembic downgrade base
+    5. [services/gateway] uv run alembic upgrade head
+    6. [services/gateway] uv run pytest
+    7. [services/gateway] uv run ruff check .
+    8. [services/gateway] uv run ruff format --check .
+  node-test
+    node-version=20
+    3. [discord-bot] npm ci
+    4. [discord-bot] npm test
+    5. Shell step requires source review
+    6. [.] node --check scripts/readiness-checker.js
+    6. [.] node --check scripts/readiness-checker.test.js
+    6. [.] node --test scripts/readiness-checker.test.js
+    7. [.] node --test .github/scripts/promotion.test.cjs
+    8. [discord-bot] npm run lint
+    9. [discord-bot] npm run format:check
+  docker-build
+    2. Shell step requires source review
+    3. Shell step requires source review
+    4. Shell step requires source review
+    5. Shell step requires source review
+    6. Shell step requires source review
+    7. Shell step requires source review
+    8. Shell step requires source review
+    9. Shell step requires source review
+    10. Shell step requires source review
+    11. Shell step requires source review
+    12. Shell step requires source review
+    13. Shell step requires source review
+    14. Shell step requires source review
+    15. Shell step requires source review
+    16. Shell step requires source review
+    17. Shell step requires source review
+    18. Shell step requires source review
+.github/workflows/codeowners-valid.yml (pull_request, push)
+  check
+    environment keys: GH_TOKEN, REF, REPO
+    1. Shell step requires source review
+.github/workflows/discord-pr-notify.yml (pull_request)
+  notify-staging (conditional)
+    step 1 environment keys: PR_AUTHOR, PR_TITLE, PR_URL, REVIEWER, WEBHOOK
+    1. Shell step requires source review
+  notify-prod (conditional)
+    step 1 environment keys: PR_AUTHOR, PR_TITLE, PR_URL, WEBHOOK
+    1. Shell step requires source review
+.github/workflows/discord-preview.yml (workflow_dispatch)
+  validate
+    step 1 environment keys: PREVIEW_PR, RECORDINGS_STOPPED
+    1. Shell step requires source review
+  preview
+    node-version=20
+    3. [.] npm install --global @railway/cli@5.49.6
+    step 4 environment keys: GH_TOKEN, PREVIEW_PR, RAILWAY_TOKEN
+    4. Shell step requires source review
+.github/workflows/label-consistency.yml (push, pull_request)
+  check
+    node-version=22
+    3. [.] node scripts/check-labels.mjs
+.github/workflows/main-source-guard.yml (pull_request)
+  enforce-source-is-staging
+    1. Shell step requires source review
+.github/workflows/pr-size-label.yml (pull_request_target)
+.github/workflows/pr-zone-check.yml (pull_request)
+  zone-check
+    environment keys: GH_TOKEN, PR, REPO
+    1. Shell step requires source review
+.github/workflows/promotion.yml (push, workflow_dispatch)
+  promote (conditional)
+    step 1 environment keys: CLIENT_ID, PRIVATE_KEY
+    1. Shell step requires source review
+    node-version=20
+    step 5 environment keys: GH_TOKEN, OPERATION, RELEASE_BOT
+    5. Shell step requires source review
+.github/workflows/readiness-monitor.yml (schedule, workflow_dispatch)
+  check
+    node-version=20
+    step 4 environment keys: DISCORD_READINESS_WEBHOOK, READINESS_ENDPOINTS, READINESS_FAILURE_THRESHOLD, READINESS_NOTIFICATION_TIMEOUT_MS, READINESS_POLL_INTERVAL_SECONDS, READINESS_STATE_FILE
+    4. [.] node scripts/readiness-checker.js
+.github/workflows/release-version.yml (pull_request, push, merge_group)
+  release-version
+    node-version=22
+    3. [.] node --test scripts/check-release-version.test.mjs
+    step 4 environment keys: RELEASE_BASE_SHA, RELEASE_PROMOTION
+    4. Shell step requires source review
+.github/workflows/zone-label.yml (pull_request_target)

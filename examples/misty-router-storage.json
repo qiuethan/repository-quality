@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "id": "team-router-storage",
+      "kind": "imports",
+      "language": "python",
+      "root": "services/team-tracking",
+      "source": "src/api/routers",
+      "forbid": ["src/storage"],
+      "baseline": [
+        {
+          "file": "src/api/routers/teams.py",
+          "scope": "<module>",
+          "dependency": "src.storage.errors.UnknownParentTeamError"
+        }
+      ]
+    }
+  ]
+}

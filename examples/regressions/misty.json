@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bad": "c6e03edfa03987d7952e5447d13ce62845e7cb1a",
+  "good": "6aeb59d58ed7d1f86c7af78e39beab755bf48b48",
+  "fixtures": ["services/documentation-system/tests/test_source_refresh.py"],
+  "cwd": "services/documentation-system",
+  "setup": [["uv", "sync", "--locked", "--extra", "dev"]],
+  "argv": ["uv", "run", "--locked", "pytest", "-q", "tests/test_source_refresh.py::test_monitor_outage_never_replays_refresh_or_reports_success"],
+  "failure_contains": ["test_monitor_outage_never_replays_refresh_or_reports_success", "'POST' == 'DELETE'"],
+  "success_contains": ["\n4 passed in "]
+}

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "rule": "shellcheck/SC2155",
+      "mode": "review",
+      "checkstyle": {
+        "intent": "hidden-failure",
+        "filenames": ["*.sh", "*.bash"],
+        "argv": ["shellcheck", "--format=checkstyle", "--include=SC2155", "{files}"],
+        "accepted": "local value; value=$(read_value)",
+        "rejected": "local value=$(read_value)",
+        "requires": "ShellCheck on PATH"
+      }
+    }
+  ]
+}

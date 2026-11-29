@@ -1,0 +1,207 @@
+# Repository Quality
+
+Repository Quality gives contributors and coding agents one command, `./quality verify`, to run the checks a project requires. The included GitHub Actions workflow invokes the runner on pull requests and merge-queue candidates. Projects with existing PR workflows keep their own CI integration. Each repository owns its checks and the behavior they establish.
+
+The runner requires Python 3.9+. Workflow inspection includes an offline YAML parser. The Python and TypeScript import checks are implemented here. TypeScript analysis uses Node and the consuming project's TypeScript installation.
+
+The research catalog tracks each technique's fit, implementation status, and the next pilot evaluation. [Catalog and delivery status](docs/repository-quality-catalog.md#how-the-catalog-feeds-the-installer)
+
+## Try this checkout
+
+From the Prototypes repository root, run `cd Repository-Quality` before using the commands below. To develop the verifier, use Python 3.9+ with pip and a supported Node version (20.19+, 22.13+, or 24+) with npm. Bootstrap installs the pinned compiler and lint tools used by the test fixtures.
+
+```sh
+./quality bootstrap
+./quality verify
+./quality verify --json
+./quality verify --base HEAD
+```
+
+## Adopt it in a repository
+
+From this checkout, preview and apply an install into an existing project directory.
+
+```sh
+./quality init /path/to/project --dry-run
+./quality init /path/to/project --dry-run --json
+./quality init /path/to/project
+cd /path/to/project
+./quality bootstrap
+./quality verify
+```
+
+Preview and apply use the same inspection and installation plan. Review the commands, working directories, prerequisites, existing GitHub jobs, and checks that need a maintainer decision. JSON also lists the effective policy, each proposed file's final SHA-256, and the exact text appended to existing guidance files.
+
+The installer writes a launcher, source under `.quality/`, a project-owned `quality.json`, and a pointer in `AGENTS.md`. It adds the same command to an existing root Markdown README so contributors can find it from the project overview. In repositories with a pull request or merge-group workflow, the new policy runs locally and a maintainer controls integration with existing CI. The installer preserves a project-owned workflow at the proposed path and flags unreadable workflows for review. Otherwise it adds the included workflow. Commit the generated files so every contributor can run the same command. Repeat installation preserves existing instructions and policy, and reports conflicting runner files before writing.
+
+Selection starts with a root `make check` when the inspected recipes qualify. Otherwise it considers standard package scripts, supported pytest setups, and literal `cargo test` commands declared in PR CI in a directory containing `Cargo.toml`. The Rust adapter preserves the CI arguments. Multiple variants, filtered or compile-only commands, and jobs that depend on CI environment or services require review. Fixers, recognized failure-masking commands, opaque package wrappers, and specialized suites are presented for review. Guarded CI builds keep their original setup. A maintainer should review the scope of each selected command and supply project-specific paths for `verify --base`, especially for Make aggregates and Rust workspace members. Static inspection can identify visible conventions and hazards. A known-bad change is needed to establish what a gate actually catches.
+
+An empty policy fails verification. Supply an explicit policy with `--config path/to/quality.json` to install your own selection. An existing policy takes precedence over inferred candidates.
+
+### Select anti-pattern checks
+
+Select a quality policy by intent. The installer finds applicable analyzers, previews their commands and examples, and records the selected checks in the target repo. Agents and CI then run the same `./quality verify` command. For example, one selection enables the repository's applicable detectors for hidden failures.
+
+```sh
+./quality init /path/to/repo --dry-run --enable-intent hidden-failure
+./quality init /path/to/repo --enable-intent hidden-failure
+```
+
+| Policy intent | Included detectors | Default on selection |
+| --- | --- | --- |
+| `merge-conflicts` | Git detects conflict markers in changed text, including unfamiliar file extensions and extensionless files. Available without a language manifest. | Block |
+| `hidden-failure` | Ruff S110 flags swallowed exceptions in Python. ShellCheck SC2155 flags declarations that hide a command's return status in shell scripts. | Review |
+| `broad-suppression` | Ruff PGH004 flags blanket Python suppressions. ESLint flags unpaired disable directives in JavaScript and TypeScript. | Review |
+| `focused-tests` | The Jest rule detects focused tests and suites. | Block |
+| `unhandled-async` | Typed ESLint detects floating TypeScript promises. | Review |
+
+Repeat `--enable-intent` to combine policies. Use `--enable-check ID` for one detector. The preview identifies each selected detector and its scope. An intent with no applicable detector produces a setup error. Install the listed analyzers using the project's normal bootstrap. [Git diff checks](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---check) · [ShellCheck SC2155](https://www.shellcheck.net/wiki/SC2155) · [Ruff S110](https://docs.astral.sh/ruff/rules/try-except-pass/)
+
+**Add a language or team rule.** Put a pack in `quality-rules.json` at the project root, or reuse one file across repositories with `--rule-pack /path/to/team.json`. Each rule declares an intent, repository-relative `cwd`, filename patterns, command, prerequisites, default mode, and accepted and rejected examples. A pack can use an existing intent or define its own. The bundled ShellCheck pack is a complete example. [Rule pack JSON](.quality/rules.json)
+
+```sh
+./quality init /path/to/repo --rule-pack /path/to/team.json --enable-intent focused-tests
+```
+
+The installer discovers packs from matching basenames such as `*.go` or `Dockerfile`. It reads them as data during preview. Once selected, the adapter definition lives in `quality.json`, so verification works without the shared pack file. Its command must be available in the target repo's environment. Relative script arguments resolve from `cwd`. At verification time, `{files}` expands into separate arguments for selected files. The command writes Checkstyle XML to stdout, either directly or through a project-owned wrapper. The report must include a file entry for each input, including clean files. Each diagnostic needs a positive line number and a message. Exit 0 accepts the report, exit 1 requires reported diagnostics, and other exits or malformed reports indicate incomplete analysis. The rule's review or block mode controls how that affects verification. A check can cover an unfamiliar file type without a change to the verifier.
+
+Locally, `./quality verify` checks staged, unstaged and nonignored untracked changes against `HEAD`. **Use `./quality verify --base origin/main` to include committed branch changes.** Existing PR jobs need the target history and the target revision as their base. Only findings touching added or edited lines in the selected directory are reported. A pre-existing finding can surface when its offending line is edited. Jest selection covers conventional test names and directories. A pure staged rename within scope keeps its prior lines. Missing tools and parse failures produce an explicit incomplete-analysis result. Use `mode: "block"` to fail on findings or incomplete analysis, or `"review"` to keep them visible as warnings. These lint rules supply no behavioral coverage for unmapped source files.
+
+For a recurring project-specific defect, keep a [replay case](#replay-historical-defects) in `regressions/*.json`. The preview shows the historical proof command and offers a live regression check once the named fixtures exist. That check runs the recipe's focused command on the working tree and requires both exit zero and its expected output markers. Put setup in the project's bootstrap. Use `./quality replay regressions/<case>.json` separately to establish the historical failure and passing control.
+
+### Preview integration with existing CI
+
+`./quality init /path/to/project --dry-run` compares the effective policy with the project's GitHub Actions PR jobs. When one job runs the same commands consecutively, in order and in the same directories, the preview identifies the workflow, job, and numbered steps to replace. It prints a single Bash step that runs `./quality verify` from the repository root. The proposed edit is advisory during both preview and installation.
+
+The JSON field `ci.integration` distinguishes a proposed edit, a directly declared verifier, the installer-managed workflow, and cases needing review. A proposed edit includes the workflow file's SHA-256 so you can check that its step numbers still apply. Job or step conditions, tolerated failures, shell pipelines, split suites, or multiple matching jobs can require review. Trigger details describe the workflow's declared scope. GitHub ruleset enforcement requires separate confirmation.
+
+On disposable website checkouts the proposed step failed on a real regression and passed on its fix. Misty's split jobs produced a review result. [Pilot results and reproduction](docs/pilots/historical-replay.md#ci-integration-preview)
+
+## Inspect an existing checkout
+
+```sh
+./quality inspect /path/to/repo
+./quality inspect /path/to/repo --json
+```
+
+Run either command from the toolkit or from an installed copy. Inspection reads nested package manifests, Cargo manifests, literal Make targets and GitHub Actions declarations. It reports their working directories, setup, explicit exclusions, and direct CI references. The JSON includes ordered job steps, runtime declarations, service dependencies, environment variable names, Git HEAD when available, and hashes of inspected source text. All execution evidence is marked `unverified`. Use `verify` to execute a repository's approved policy.
+
+The report surfaces a dedicated Node test when its file is outside a literal Jest test directory, and points from a Make exclusion to candidate Python CI suites containing that file. Check names and test titles describe intended behavior. Conditional jobs, opaque shell blocks, reusable workflows and dynamic configuration need review to establish actual coverage. Review notes identify unreadable and malformed inputs; an inspection can return a useful partial inventory. Installation uses this inventory to select the proposed local checks.
+
+The bundled `.quality/vendor/pyyaml.zip` contains unmodified pure-Python sources from PyYAML 6.0.3 (`lib/yaml/*.py`, source archive SHA-256 `d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f`). Workflow parsing uses its data-only base loader. [Distribution](https://pypi.org/project/PyYAML/6.0.3/#files) · [MIT license](.quality/vendor/PyYAML-LICENSE)
+
+## Review a change
+
+Run `./quality verify --base origin/main` to compare the current checkout with its common ancestor with the target branch. Use `--base HEAD` for local edits. The comparison includes staged, unstaged, and nonignored untracked files under the directory containing `quality.json`. Renames appear as a deletion and an addition. All required checks run. The included workflow fetches history and puts the report in the GitHub Actions job summary for pull requests and merge groups. The summary lists the changed file count for each anti-pattern check, including checks that selected zero files. [Ten-PR calibration](docs/pilots/anti-pattern-calibration.md)
+
+The report lists each changed path, the applicable checks, their results, and any measured line coverage. A new or modified file with a recognized source extension and no mapped check fails PR verification. Unmapped documentation, other extensions, deletions, and changes to the managed verifier files are listed for inspection. Removed or edited required checks, deleted conventional test files, removed Python test functions, and added Python skip decorators also appear for review. Review findings are advisory. Configure owner review in GitHub when a human decision should be required.
+
+If Git cannot resolve the requested base or find a common ancestor, the verifier still runs every required check. It returns exit 2 and reports the comparison as unavailable. The test results are usable for diagnosis. Changed-file and changed-line evidence require a valid base.
+
+Use `./quality verify --check-writes` to detect checks that edit tracked state. In a committed Git checkout it compares HEAD and the staged and unstaged changes in the project before and after the suite. It also catches a second edit to a file that was already dirty. A difference fails verification and leaves the files available for inspection. Untracked build artifacts and transient edits reverted during the run are outside this comparison. Run it with a single writer when attributing a change to the suite.
+
+Set `applies_to` on command and JUnit checks to list literal paths relative to the policy directory. Directory entries include descendants. Each mapping records the intended scope of the check. A passing build or test command leaves line coverage **unmeasured**. Artifact checks match their artifact and import checks identify the files they actually scanned.
+
+To measure which changed lines executed, configure a test command that writes fresh Cobertura XML. For a Python package using pytest and pytest-cov, this check runs the tests and requires hits on the changed executable lines reported for `cart.py`:
+
+```json
+{
+  "id": "cart-behavior",
+  "kind": "coverage",
+  "applies_to": ["cart.py"],
+  "argv": ["{python}", "-m", "pytest", "--cov=cart", "--cov-report=xml:{coverage}", "tests"]
+}
+```
+
+Install the coverage producer in project bootstrap. By default, the XML filenames resolve relative to the policy directory. Set `source_root` if the producer strips a directory prefix. In PR mode a missing scoped file or a changed executable line with zero hits fails the check. The report shows hit and missed line numbers. Coverage establishes execution. An assertion such as `total(10, 3) == 30` checks the expected behavior.
+
+### Require the check on GitHub
+
+In the ruleset for your integration branch, require pull requests and the **Repository verification** status from GitHub Actions. Keep agent accounts outside bypass lists. Require independent review for policy, verifier, and workflow changes. Configure the project prerequisites in `bootstrap` and provision separately managed fixtures before verification. The installer writes repository files. A maintainer with the appropriate permissions enables the hosted ruleset.
+
+## Write a policy
+
+```json
+{
+  "version": 1,
+  "bootstrap": [
+    {"id": "install", "kind": "command", "argv": ["npm", "ci"]}
+  ],
+  "checks": [
+    {"id": "typecheck", "kind": "command", "argv": ["npm", "run", "typecheck"]},
+    {"id": "behavior", "kind": "junit", "argv": ["npm", "run", "test", "--", "--reporter=junit", "--outputFile={junit}"]},
+    {"id": "core-imports", "kind": "imports", "language": "typescript", "source": "src/core", "forbid": ["src/ui"]}
+  ]
+}
+```
+
+The example assumes npm, Vitest, a project `tsconfig.json`, and the named source directories. The verifier runs all checks and reports every failure. Anti-pattern checks in review mode emit advisory warnings. Bootstrap is a separate, optional list of commands, run in order until one fails.
+
+| Kind | What establishes a pass |
+| --- | --- |
+| `command` | The exact argument list starts and exits zero before its timeout. Use this for compilers, format checks, and tools with reliable exit codes. A command alone cannot detect a test runner that reports success after skipping its tests. |
+| `junit` | The command exits zero and writes a fresh JUnit XML file to `{junit}`. It must contain at least `minimum_tests` cases (default 1), with matching declared totals and zero skips, failures, or errors. |
+| `coverage` | The command exits zero and writes a parseable Cobertura XML file to `{coverage}`. With `--base`, every reported changed executable line in scope must have run. |
+| `artifact` | `path` names a nonempty regular file. Set `sha256` to require the exact approved bytes. A checkpoint presence check alone says nothing about model accuracy. |
+| `imports` | The scanner finds files in `source` and rejects static imports into any `forbid` path. Both scanners can allow specific existing imports through a reviewed baseline. Missing paths, empty source coverage, syntax errors, and unsupported languages fail the check. |
+| `anti-pattern` | A selected native rule examines changed lines in its package. The report includes the base revision, file count, findings and analysis errors. |
+| `regression` | The focused command in the named project case runs against current files, exits zero and emits every expected success marker. |
+
+`command` and `junit` accept `cwd` and a timeout in seconds (default 300). Arguments are passed directly to the executable. `{python}` selects the interpreter running the launcher. Activate the project's virtual environment before starting, or invoke `path/to/python quality verify`. Treat policy commands as project code and run untrusted pull requests with restricted credentials.
+
+For `imports`, `root` defaults to the repository. Python projects should set it to the import root (for example, `src` in a src layout). The scanner reads imports with the Python AST, including relative imports. TypeScript reads the `tsconfig.json` in `root` and resolves literal imports, re-exports, type imports, and literal dynamic imports and `require` calls. JS source covered by that config can also be checked. Computed imports, runtime module loading, and other languages require separate checks. Configure independent TypeScript projects individually.
+
+### Adopt an import boundary in a legacy project
+
+Start with the rule and run `./quality verify --json`. Each finding in `new_imports` gives a line number and an `entry` you can copy into the check's `baseline` array after review. One entry permits one occurrence with that source file, scope and dependency. A line move or local import alias change preserves the match. A different source file or imported member needs a separate decision.
+
+| Scanner | Meaning of a dependency | Pilot evidence |
+| --- | --- | --- |
+| Python | Qualified module or imported name, such as `src.storage.errors.UnknownParentTeamError`. The scope is the enclosing function or class, or `<module>`. | [Misty router trial](docs/pilots/misty.md#legacy-baseline-trial) |
+| JavaScript and TypeScript | Set `language` to `typescript` and include the source in the project's tsconfig. The identity uses the resolved file and selector, such as `src/features/events/api/events.ts#type:Event`. The scanner distinguishes named scopes and labels unnamed functions `<anonymous>`. | [Website boundary trial](docs/pilots/utmist-website.md#shared-code-import-boundary) |
+
+Projects in other languages can configure native commands, JUnit, Cobertura, and artifact checks. Automatic discovery and import scanning each have their own supported inputs.
+
+Verification fails on a new import or a stale entry. When repairing an import, remove its exception in the same change. This keeps the exception from permitting a later reintroduction. The verifier reads the policy without editing it. For an existing rule, `verify --base` also lists additions to and removals from the baseline for owner review.
+
+### Interpret the result
+
+`verify --json` includes a status and duration for each check, bounded command output, and executed test counts for passing JUnit checks. Completed import scans list the language, source scope, and exact files inspected relative to the import root. The report includes Git HEAD and whether the worktree was dirty when verification started. Exit 0 means every required check passed. Exit 1 means at least one failed or could not run. Exit 2 indicates a configuration or usage error.
+
+Bootstrap and verification reports record the policy schema version, the SHA-256 of the policy bytes used and a SHA-256 fingerprint of the installed runner files in `provenance`. Command checks include their configured working directory and argument list with placeholders intact. A PR job summary includes HEAD, the dirty flag and both fingerprints. PR evidence includes the resolved merge base when available. A clean Git revision and these fingerprints identify the source, policy and runner behind a report. A dirty checkout also includes local inputs. If a bootstrap step fails, `not_run` names each later step and the step that blocked it.
+
+A failed npm Jest suite can suggest a single-file rerun. A pytest failure can suggest a test function, including one inside a Make aggregate when the printed path resolves to exactly one discovered pytest project. The terminal prints commands relative to the repository root. JSON exposes up to three suggestions under the failing check's `reruns`, each with a `cwd` and argument list. Run the full verifier again after a repair.
+
+## Replay historical defects
+
+Run a project-owned regression case against any local Git checkout containing both revisions. From the toolkit checkout, for example:
+
+```sh
+./quality replay examples/regressions/website.json --repo /path/to/UTMIST --json
+./quality replay examples/regressions/misty.json --repo /path/to/Misty --json
+```
+
+An installed launcher defaults to its own project directory. Use the website project's Node 24.19.0 and npm for the website recipe, or uv and Python 3.12 for the Misty recipe. The command creates a temporary checkout for each revision, runs its setup, then copies the declared test files from the fixed Git commit into both checkouts. Run recipes you trust with the same permissions you would give the native commands. Tool caches and external services can still be shared.
+
+| Recipe field | Meaning |
+| --- | --- |
+| `version`, `bad`, `good` | Use version 1 and two distinct local Git revisions. Full commit IDs make the recipe repeatable. |
+| `fixtures` | List the tracked test or fixture files from the fixed commit that establish the expected behavior. Paths start at the project root. |
+| `cwd`, `setup`, `argv` | Set the project-relative working directory (default `.`), optional ordered setup argument lists, and the focused test argument list. Each setup must succeed. |
+| `failure_contains`, `success_contains` | List literal output that identifies the specific failed assertion and a passing execution of the intended test. All markers on each side must appear. A green command that selected zero tests should miss the success marker. |
+| `failure_exit`, `timeout` | Expected faulty-test exit (default 1) and timeout per command in seconds (default 300). The fixed test must exit 0. |
+
+JSON output records both resolved commits, recipe and fixture hashes, setup and test outcomes, command timings, and matched output. Replay exits 0 when both observations match, 1 for a setup or test mismatch, and 2 for an invalid recipe or unavailable revision. A repo can commit a recipe and make it a policy check with `{"id":"regression","kind":"command","argv":["./quality","replay","regressions/case.json"]}`. Its CI checkout must contain the two historical commits. [Website recipe](examples/regressions/website.json) · [Misty recipe](examples/regressions/misty.json)
+
+The optional benchmark runs the installed policy and native checks on pinned Misty and UTMIST website revisions. It tests the original behavior, a fixed assertion applied to the faulty parent, the fix, and a comment-only control. Run it separately from the toolkit's offline tests. [Results, prerequisites and commands](docs/pilots/historical-replay.md)
+
+Fresh Codex and Claude Code sessions also found and ran the installed gate on the faulty website checkout. The pilot records their commands, time to a focused failure, diagnoses, and whether the shell preserved the failing exit status. [Agent discovery trial](docs/pilots/agent-discovery.md)
+
+## UTMIST pilot policies
+
+- [ML seed policy](examples/utmist-ml-seed.json) runs the project's CPU smoke tests and requires `best_model.pt` for a trained-model evaluation. Supply the checkpoint in the same location as the evaluation configuration. Use a pinned digest when its identity matters.
+- [TensorMIST policy](examples/tensormist.json) compiles and runs the native C tests and runs the numerical backward tests against the installed Python package. Bootstrap builds the package from the current checkout. Rebuild after changing native sources before running the Python tests.
+
+For example, run `./quality init /path/to/TensorMIST --config examples/tensormist.json`. The examples are scoped pilot checks. Keep the projects' broader existing CI jobs in place.
+
+In disposable checkouts, the ML seed policy rejected a missing checkpoint while all six native smoke tests remained green. Restoring a checkpoint generated after one CPU optimizer step restored the pass. In TensorMIST, reversing the sign of the subtraction gradient failed the native C suite and four of 68 numerical tests. Restoring the implementation and rebuilding passed both checks. These runs used [ML seed at 72957b0](https://github.com/UTMIST/utmist-ml-seed/tree/72957b0aa5cffe60dcac428572408299941d2d8e) and [TensorMIST at 98cfcdc](https://github.com/UTMIST/TensorMIST/tree/98cfcdcb9330e693f46f26bff78262fe4e64e1b6).

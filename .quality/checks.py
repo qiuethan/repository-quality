@@ -1,0 +1,205 @@
+"""Execution and evidence for required checks."""
+
+import hashlib
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+def unique_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key: {key}")
+        obj[key] = value
+    return obj
+
+
+def inside(root, name):
+    if not isinstance(name, str) or not name or Path(name).is_absolute():
+        raise ValueError(f"expected a relative path, got {name!r}")
+    path = (root / name).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError(f"path outside repository: {name}")
+    return path
+
+
+def stop(process):
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    else:
+        process.kill()
+    process.wait()
+
+
+def execute(argv, cwd, timeout, *, env=None, markers=()):
+    with tempfile.TemporaryFile() as log:
+        with subprocess.Popen(
+            argv,
+            cwd=cwd,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=os.name == "posix",
+            env=env,
+        ) as proc:
+            try:
+                code = proc.wait(timeout)
+            except subprocess.TimeoutExpired:
+                stop(proc)
+                status, detail = "error", f"timed out after {timeout}s"
+            except KeyboardInterrupt:
+                stop(proc)
+                raise
+            else:
+                status = "passed" if code == 0 else "failed"
+                detail = f"exit {code}"
+        size = log.seek(0, os.SEEK_END)
+        log.seek(max(0, size - 16384))
+        output = log.read().decode("utf-8", "replace").rstrip()
+        if size > 16384:
+            output = "[showing final 16 KiB]\n" + output
+        result = {
+            "status": status,
+            "detail": detail,
+            "exit_code": proc.returncode,
+            "output": output,
+        }
+        if markers:
+            # Search the complete log; preserve witnesses even outside the displayed tail.
+            pending = {m.encode("utf-8") for m in markers}
+            overlap = max(map(len, pending)) - 1
+            carry = b""
+            log.seek(0)
+            while pending and (block := log.read(65536)):
+                data = carry + block
+                pending = {m for m in pending if m not in data}
+                carry = data[-overlap:] if overlap else b""
+            result["matched"] = [m for m in markers if m.encode("utf-8") not in pending]
+        return result
+
+
+def junit_report(path, minimum):
+    try:
+        tree = ET.parse(path).getroot()
+    except (OSError, ET.ParseError) as e:
+        raise ValueError(f"missing or invalid JUnit report: {e}") from e
+    if tree.tag not in {"testsuite", "testsuites"}:
+        raise ValueError("invalid JUnit root element")
+    cases = list(tree.iter("testcase"))
+    problems = [
+        c.get("name", "(unnamed)")
+        for c in cases
+        if any(c.find(tag) is not None for tag in ("error", "failure", "skipped"))
+    ]
+    totals = ("errors", "failures", "skipped", "disabled")
+    reported_problem = any(
+        int(s.get(key, "0")) != 0
+        for s in tree.iter()
+        if s.tag in {"testsuite", "testsuites"}
+        for key in totals
+    )
+    if problems or reported_problem:
+        raise ValueError(
+            "JUnit reports failed or skipped tests"
+            + (": " + ", ".join(problems[:5]) if problems else "")
+        )
+    for suite in tree.iter():
+        if (
+            suite.tag in {"testsuite", "testsuites"}
+            and "tests" in suite.attrib
+            and int(suite.attrib["tests"]) != sum(1 for _ in suite.iter("testcase"))
+        ):
+            raise ValueError("JUnit case count disagrees with the reported total")
+    if len(cases) < minimum:
+        raise ValueError(
+            f"JUnit recorded {len(cases)} tests, expected at least {minimum}"
+        )
+    return len(cases)
+
+
+def coverage_report(report, source_root, root, changes):
+    tree = ET.parse(report).getroot()
+    classes = tree.findall(".//class")
+    if tree.tag != "coverage" or not classes:
+        raise ValueError("expected a Cobertura coverage report with source files")
+    files = {}
+    for cls in classes:
+        path = inside(source_root, cls.get("filename")).relative_to(root).as_posix()
+        entries = files.setdefault(path, {})
+        for line in cls.findall("./lines/line"):
+            number = int(line.get("number", "0"))
+            hits = int(line.get("hits", "-1"))
+            if number <= 0 or hits < 0:
+                raise ValueError(f"invalid coverage counts for {path}")
+            entries[number] = max(entries.get(number, 0), hits)
+    evidence, issues = {}, []
+    for path, ranges in changes.items():
+        if path not in files:
+            issues.append(f"{path} absent from coverage report")
+            continue
+        measured = {
+            n: hits
+            for n, hits in files[path].items()
+            if ranges is None or any(n in group for group in ranges)
+        }
+        hit = sorted(n for n, hits in measured.items() if hits)
+        missed = sorted(measured.keys() - set(hit))
+        evidence[path] = {"hit": hit, "missed": missed}
+        if missed:
+            issues.append(f"{path} unexecuted lines: {missed}")
+    return {
+        "status": "failed" if issues else "passed",
+        "coverage": evidence,
+        "detail": "; ".join(issues) or f"Read coverage for {len(files)} file(s)",
+    }
+
+
+def command(check, root, changed=None):
+    cwd = inside(root, check.get("cwd", "."))
+    with tempfile.TemporaryDirectory(prefix="repo-quality-") as tmp:
+        report = Path(tmp) / "report.xml"
+        argv = [
+            sys.executable
+            if a == "{python}"
+            else a.replace("{junit}", str(report)).replace("{coverage}", str(report))
+            for a in check["argv"]
+        ]
+        result = execute(argv, cwd, check.get("timeout", 300))
+        if result["status"] == "passed" and check["kind"] == "junit":
+            try:
+                result["tests"] = junit_report(report, check.get("minimum_tests", 1))
+                result["detail"] = f"{result['tests']} test case(s) passed"
+            except ValueError as e:
+                result.update(status="failed", detail=str(e))
+        if result["status"] == "passed" and check["kind"] == "coverage":
+            try:
+                source = inside(root, check.get("source_root", "."))
+                result.update(coverage_report(report, source, root, changed or {}))
+            except (OSError, ET.ParseError, ValueError) as exc:
+                result.update(status="failed", detail=f"Coverage report: {exc}")
+        return result
+
+
+def artifact(check, root):
+    path = inside(root, check["path"])
+    if not path.is_file() or path.stat().st_size == 0:
+        return {
+            "status": "failed",
+            "detail": f"missing or empty artifact: {check['path']}",
+        }
+    if "sha256" in check:
+        digest = hashlib.sha256()
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != check["sha256"]:
+            return {"status": "failed", "detail": f"SHA-256 mismatch: {check['path']}"}
+    return {"status": "passed", "detail": check["path"], "bytes": path.stat().st_size}

@@ -1,0 +1,410 @@
+"""Install the checked-in runner without replacing project-owned files."""
+
+import hashlib
+import json
+import os
+import stat
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
+
+from adoption import adoption
+from checks import inside
+from inspection import inspect_repo
+from integration import integration_preview, render_integration
+from pattern_catalog import RULES, preview, render_preview
+from rule_packs import load_packs
+
+FILES = (
+    "quality",
+    ".quality/runner.py",
+    ".quality/replay.py",
+    ".quality/checks.py",
+    ".quality/feedback.py",
+    ".quality/patterns.py",
+    ".quality/pattern_catalog.py",
+    ".quality/rule_packs.py",
+    ".quality/rules.json",
+    ".quality/lint-rules.cjs",
+    ".quality/changes.py",
+    ".quality/boundaries.py",
+    ".quality/ts-imports.cjs",
+    ".quality/setup.py",
+    ".quality/adoption.py",
+    ".quality/inspection.py",
+    ".quality/integration.py",
+    ".quality/workflows.py",
+    ".quality/vendor/pyyaml.zip",
+    ".quality/vendor/PyYAML-LICENSE",
+)
+
+
+def runner_digest(root):
+    files = [
+        (name, hashlib.sha256((root / name).read_bytes()).hexdigest())
+        for name in sorted(FILES)
+    ]
+    return hashlib.sha256(json.dumps(files, separators=(",", ":")).encode()).hexdigest()
+
+
+GUIDE = "# Repository verification\n\nRun `./quality verify` before submitting a change. Required checks are listed in `quality.json`.\n"
+WORKFLOW = """name: Repository quality
+on:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Repository verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: ./quality bootstrap
+      - if: github.event_name != 'workflow_dispatch'
+        env:
+          QUALITY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: ./quality verify --base "$QUALITY_BASE" --summary "$GITHUB_STEP_SUMMARY"
+      - if: github.event_name == 'workflow_dispatch'
+        run: ./quality verify
+"""
+
+
+def create_file(path, data, executable=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            os.chmod(tmp, 0o755 if executable else 0o644)
+            # Publish only a complete file. A simultaneous init may have won.
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                if path.is_symlink() or path.read_bytes() != data:
+                    raise ValueError(f"file changed during setup: {path}")
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+WORKFLOW_PATH = ".github/workflows/quality.yml"
+GUIDE_APPEND = b"\n\nRun `./quality verify` before submitting a change.\n"
+
+
+def managed_path(target, name):
+    path = inside(target, name)
+    if path != target / name:
+        raise ValueError(f"managed path uses a symlink: {name}")
+    for parent in path.parents:
+        if parent == target:
+            break
+        if parent.exists() and not parent.is_dir():
+            raise ValueError(f"expected a directory at {parent}")
+    return path
+
+
+def update_policy(path, original, selected):
+    with ExitStack() as resources:
+        if os.name == "posix":
+            import fcntl
+
+            current = resources.enter_context(path.open("rb"))
+            fcntl.flock(current, fcntl.LOCK_EX)
+        else:  # Windows cannot replace an open destination. Delete the lock on close.
+            flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY
+            lock = os.open(path.with_name(".quality-policy.lock"), flags)
+            resources.callback(os.close, lock)
+        # Another init might have replaced the original inode while we waited.
+        data = path.read_bytes()
+        if data == selected:
+            return
+        if data != original or path.is_symlink():
+            raise ValueError("quality.json changed during setup; preview again")
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as staged:
+            temp = Path(staged.name)
+            resources.callback(temp.unlink, missing_ok=True)
+            staged.write(selected)
+            os.chmod(temp, stat.S_IMODE(path.stat().st_mode))
+        os.replace(temp, path)
+
+
+def workflow_plan(target, inventory):
+    path = managed_path(target, WORKFLOW_PATH)
+    if path.exists():
+        if path.read_bytes() == WORKFLOW.encode():
+            return "installed", "Repository verification workflow already installed"
+        return (
+            "preserve",
+            f"Preserve project-owned {WORKFLOW_PATH}; review verifier integration",
+        )
+    workflows = inventory["workflows"]
+    if any({"pull_request", "merge_group"} & set(w["events"]) for w in workflows):
+        return (
+            "preserve",
+            "Preserve existing PR workflows; the generated policy runs locally",
+        )
+    known = {target / w["source"] for w in workflows}
+    if any(
+        p not in known for p in path.parent.glob("*") if p.suffix in {".yml", ".yaml"}
+    ):
+        return (
+            "preserve",
+            "An existing workflow requires review before adding a verifier job",
+        )
+    return "create", f"Create {WORKFLOW_PATH} to run the checked-in policy"
+
+
+def render_plan(report, dry_run):
+    lines = []
+    for file in report["files"]:
+        if file["action"] == "append":
+            verb = "Would append to" if dry_run else "Updated"
+        elif file["action"] == "update":
+            verb = "Would update" if dry_run else "Updated"
+        else:
+            verb = "Would create" if dry_run else "Created"
+        lines.append(f"{verb} {file['path']}")
+    if not lines:
+        lines.append("Already installed. No files changed.")
+    lines.append(report["ci"]["reason"])
+    lines.extend(render_integration(report["ci"]["integration"]))
+    lines.append(f"Policy source: {report['policy_source']}. Execution unverified.")
+    for group in ("bootstrap", "checks"):
+        for c in report["policy"].get(group, []):
+            command = " ".join(c.get("argv", [])) or c["kind"]
+            lines.append(f"  {group} [{c.get('cwd', '.')}] {c['id']} — {command}")
+    lines.append(
+        "Required checks: "
+        + (
+            ", ".join(
+                c["id"] for c in report["policy"]["checks"] if c.get("mode") != "review"
+            )
+            or "none detected. Add a check to quality.json before verifying."
+        )
+    )
+    jobs = {
+        (w["source"], j["id"]): j for w in report["ci"]["workflows"] for j in w["jobs"]
+    }
+    for item in report["discovery"]:
+        locations = sorted({s["source"] + "#" + s["job"] for s in item["ci_steps"]})
+        details = [item["reason"], *locations, *item["prerequisites"]]
+        lines.append(
+            f"  {item['decision']} [{item['cwd']}] {item['command']} ({', '.join(details)})"
+        )
+        if item["decision"] == "existing-ci":
+            for ref in item["ci_steps"]:
+                job = jobs[ref["source"], ref["job"]]
+                step = job["steps"][ref["step"] - 1]
+                lines.append(
+                    f"    CI step {ref['step']}: " + " → ".join(step["commands"])
+                )
+                if step.get("env_keys"):
+                    lines.append(
+                        "    Step environment keys: " + ", ".join(step["env_keys"])
+                    )
+    for gap in report["gaps"]:
+        lines.append(f"  Review {gap['suite']} — {gap['reason']}")
+        for candidate in gap.get("possible_ci_suites", []):
+            lines.append(
+                f"    {candidate['source']}#{candidate['job']} ({candidate['test_file']})"
+            )
+    lines.extend(render_preview(report["anti_patterns"]))
+    lines.extend(report["review"])
+    lines.append(
+        "Review quality.json, then run ./quality bootstrap and ./quality verify."
+    )
+    return "\n".join(lines)
+
+
+def install(
+    origin,
+    target,
+    requested,
+    dry_run,
+    validate,
+    as_json=False,
+    enable=(),
+    intents=(),
+    packs=(),
+):
+    target = target.resolve()
+    inventory = inspect_repo(target)
+    proposed, decisions = adoption(target, inventory)
+    contents = {name: (origin / name).read_bytes() for name in FILES}
+    config = managed_path(target, "quality.json")
+    if requested:
+        policy_source = "explicit"
+        contents["quality.json"] = requested.read_bytes()
+    elif config.exists():
+        policy_source = "existing"
+    else:
+        policy_source = "discovered"
+        contents["quality.json"] = (json.dumps(proposed, indent=2) + "\n").encode()
+    original = config.read_bytes() if config.exists() else None
+    raw = contents.get("quality.json", original)
+    if original is not None and raw != original:
+        raise ValueError("conflict at quality.json. Existing file preserved.")
+    manifest = validate(raw.decode(), target, allow_empty=True)
+    notes = list(inventory["review"])
+    pack_rules = load_packs(target, packs, RULES)
+    candidates = preview(target, inventory["manifests"], manifest, notes, pack_rules)
+    by_id = {row["id"]: row for row in candidates if row["id"]}
+    selected = list(enable)
+    for intent in dict.fromkeys(intents):
+        matches = [r for r in candidates if r.get("intent") == intent]
+        if not matches:
+            raise ValueError(
+                f"no applicable analyzer for intent {intent!r}; inspect the preview or supply a rule pack"
+            )
+        # A selected parent already scans its descendants for the same rule.
+        for row in matches:
+            if row["id"] and (
+                row["provider"] == "checkstyle"
+                or not any(
+                    other["rule"] == row["rule"]
+                    and Path(other["cwd"]) in Path(row["cwd"]).parents
+                    for other in matches
+                )
+            ):
+                selected.append(row["id"])
+    additions = []
+    for name in dict.fromkeys(selected):
+        if name not in by_id:
+            raise ValueError(
+                f"unknown candidate {name!r}; use an id from init --dry-run"
+            )
+        row = by_id[name]
+        if row["edit"]:
+            additions.append(row["edit"]["value"])
+    updated = None
+    if additions:
+        manifest["checks"].extend(additions)
+        data = (json.dumps(manifest, indent=2) + "\n").encode()
+        validate(data.decode(), target, allow_empty=True)
+        notes = list(inventory["review"])
+        candidates = preview(
+            target, inventory["manifests"], manifest, notes, pack_rules
+        )
+        if original is None:
+            contents["quality.json"] = data
+        else:
+            contents.pop("quality.json", None)
+            updated = data
+    if policy_source != "discovered":
+        for item in decisions:
+            if item["decision"] in {"required", "bootstrap"}:
+                item["decision"] = "candidate"
+                item["reason"] += "; effective policy is " + policy_source
+    ci_action, reason = workflow_plan(target, inventory)
+    if ci_action == "create":
+        contents[WORKFLOW_PATH] = WORKFLOW.encode()
+    guide = managed_path(target, "AGENTS.md")
+    guides = []
+    if guide.exists():
+        guides.append(guide)
+    else:
+        contents["AGENTS.md"] = GUIDE.encode()
+    readmes = sorted(
+        p
+        for p in target.iterdir()
+        if p.name.lower() == "readme.md" and p.is_file() and not p.is_symlink()
+    )
+    if readmes:
+        guides.append(next((p for p in readmes if p.name == "README.md"), readmes[0]))
+    appends = {}
+    for path in guides:
+        original = path.read_bytes()
+        if b"./quality verify" not in original:
+            appends[path.name] = original
+    create = {}
+    for name, data in contents.items():
+        path = managed_path(target, name)
+        if path.exists():
+            if not path.is_file() or path.read_bytes() != data:
+                raise ValueError(f"conflict at {name}. Existing file preserved.")
+            if name == "quality" and not os.access(path, os.X_OK):
+                raise ValueError("existing quality launcher needs execute permission")
+        else:
+            create[name] = data
+    files = [
+        {
+            "path": name,
+            "action": "create",
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "mode": "0755" if name == "quality" else "0644",
+        }
+        for name, data in create.items()
+    ]
+    for name, original in appends.items():
+        files.append(
+            {
+                "path": name,
+                "action": "append",
+                "text": GUIDE_APPEND.decode(),
+                "sha256": hashlib.sha256(original + GUIDE_APPEND).hexdigest(),
+            }
+        )
+    if updated is not None:
+        files.append(
+            {
+                "path": "quality.json",
+                "action": "update",
+                "sha256": hashlib.sha256(updated).hexdigest(),
+            }
+        )
+    report = {
+        "version": 1,
+        "phase": "init",
+        "head": inventory["head"],
+        "execution": "unverified",
+        "files": files,
+        "policy_source": policy_source,
+        "policy": manifest,
+        "discovery": decisions,
+        "ci": {
+            "action": ci_action,
+            "reason": reason,
+            "workflows": inventory["workflows"],
+            "integration": integration_preview(inventory, manifest, ci_action),
+            "hosted_settings_changes": [],
+        },
+        "gaps": inventory["gaps"],
+        "review": notes,
+        "anti_patterns": candidates,
+    }
+    if ci_action == "preserve" and any(
+        c["kind"] == "anti-pattern" for c in manifest["checks"]
+    ):
+        report["review"].append(
+            "For changed-line rules in existing PR jobs, fetch the target history and pass the target "
+            "revision to ./quality verify --base. A clean CI checkout compared to HEAD has no local edits."
+        )
+    for check in manifest["checks"]:
+        if check["kind"] in {"command", "junit"} and not check.get("applies_to"):
+            report["review"].append(
+                f"Review source paths for {check['id']} before enabling PR verification (--base)."
+            )
+    if not dry_run:
+        if updated is not None:
+            update_policy(config, raw, updated)
+        for name, data in create.items():
+            create_file(target / name, data, executable=name == "quality")
+        for name, original in appends.items():
+            with managed_path(target, name).open("r+b") as f:
+                if os.name == "posix":
+                    import fcntl
+
+                    fcntl.flock(f, fcntl.LOCK_EX)
+                current = f.read()
+                if current == original:
+                    f.write(GUIDE_APPEND)
+                elif current != original + GUIDE_APPEND:
+                    raise ValueError(f"{name} changed during setup; preview again")
+    print(json.dumps(report, indent=2) if as_json else render_plan(report, dry_run))

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bootstrap": [
+    {"id": "install-package", "kind": "command", "argv": ["{python}", "-m", "pip", "install", ".", "pytest", "numpy"]}
+  ],
+  "checks": [
+    {"id": "native-c", "kind": "command", "applies_to": ["Makefile", "include/ops.h", "src/backend/ops.c", "src/tests/ops_test.c"], "argv": ["make", "test"]},
+    {"id": "gradients", "kind": "junit", "applies_to": ["src/backend/ops.c", "src/bindings/module.cpp", "src/tensormist/tensor.py", "src/tests/test_backward.py"], "argv": ["{python}", "-I", "-m", "pytest", "src/tests/test_backward.py", "--import-mode=importlib", "--junitxml={junit}"]}
+  ]
+}

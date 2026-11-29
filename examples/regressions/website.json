@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bad": "5afcf7a9495b6861656ea7aaec2547d2e65a44de",
+  "good": "a9751fcafdc9481f171e199c2ac1362dddb01cfe",
+  "fixtures": ["client/tests/unit/flags/flags-env-selection.test.ts"],
+  "cwd": "client",
+  "setup": [["npm", "ci"]],
+  "argv": ["npm", "test", "--", "--runInBand", "--runTestsByPath", "tests/unit/flags/flags-env-selection.test.ts", "--testNamePattern", "evaluates the production provider"],
+  "failure_contains": ["evaluates the production provider", "Received: false"],
+  "success_contains": ["Test Suites: 1 passed, 1 total", "17 skipped, 4 passed, 21 total"]
+}
