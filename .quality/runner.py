@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import html
 import json
@@ -36,13 +37,16 @@ from checks import (
 )
 from comment_review import review_comments
 from complexity import review_complexity, validate_complexity
+from defaults import CUSTOM_EVIDENCE, review_evidence
+from integration import review_hosting
 from feedback import reruns
 from metrics import metrics, validate_metrics
 from pattern_catalog import RULES
 from patterns import evaluate, renamed_paths
-from replay import relative_path, run_live
+from replay import relative_path, run_live, run_historical
 from rule_packs import validate_adapter
 from setup import install, install_runtime, runner_digest
+from thin import runtime_store
 
 FIELDS = {
     "complexity-review": {
@@ -87,9 +91,13 @@ FIELDS = {
     "metrics": {"argv", "cwd", "timeout", "limits", "baseline"},
     "coverage": {"argv", "cwd", "timeout", "applies_to", "source_root"},
     "artifact": {"path", "sha256"},
-    "anti-pattern": {"cwd", "rule", "mode", "checkstyle"},
-    "regression": {"case", "applies_to"},
+    "anti-pattern": {"cwd", "rule", "mode", "checkstyle", "on_incomplete"},
+    "regression": {"case", "applies_to", "on_incomplete"},
+    "historical-replay": {"case", "on_incomplete"},
+    "evidence-review": {"mode"},
+    "hosting-review": {"mode", "probe"},
     "review-required": {"reason"},
+    "test-evidence-review": {"mode", "reason", "cwd"},
     "imports": {"language", "root", "source", "forbid", "baseline"},
 }
 RUN = {
@@ -101,6 +109,8 @@ RUN = {
     "artifact": artifact,
     "imports": imports,
     "regression": run_live,
+    "hosting-review": review_hosting,
+    "historical-replay": run_historical,
 }
 
 
@@ -210,9 +220,19 @@ def validate_check(c, root, seen):
     seen.add(name)
     if not isinstance(kind, str) or kind not in FIELDS:
         raise ValueError(f"{name}: unsupported check kind {kind!r}")
-    unexpected = set(c) - {"id", "kind"} - FIELDS[kind]
+    if "evidence_for" in c and (
+        not strings(c["evidence_for"])
+        or set(c["evidence_for"]) - CUSTOM_EVIDENCE
+        or kind not in {"command", "stdout", "test-report", "junit", "regression"}
+    ):
+        raise ValueError(
+            f"{name}: expected project evidence categories on an executable check"
+        )
+    unexpected = set(c) - {"id", "kind", "evidence_for"} - FIELDS[kind]
     if unexpected:
         raise ValueError(f"{name}: unknown fields: {', '.join(sorted(unexpected))}")
+    if "on_incomplete" in c and c["on_incomplete"] != "warn":
+        raise ValueError(f"{name}: on_incomplete must be warn")
     for k in ("timeout", "minimum_tests"):
         if k in c and (type(c[k]) is not int or not 1 <= c[k] <= 2**31 - 1):
             raise ValueError(f"{name}: {k} must be a positive integer")
@@ -229,7 +249,16 @@ def validate_check(c, root, seen):
         validate_command(c, root)
     elif kind in {"comment-review", "complexity-review"}:
         validate_review(c, root)
-    elif kind == "review-required":
+    elif kind in {"evidence-review", "hosting-review"}:
+        if "probe" in c:
+            inside(root, c["probe"])
+        if c.get("mode") != "review":
+            raise ValueError(f"{name}: requires review mode")
+    elif kind in {"review-required", "test-evidence-review"}:
+        if kind == "test-evidence-review":
+            inside(root, c.get("cwd", "."))
+            if c.get("mode") != "review":
+                raise ValueError(f"{name}: requires review mode")
         if not isinstance(c.get("reason"), str) or not c["reason"].strip():
             raise ValueError(f"{name}: specify the decision needed")
     elif kind == "suite-registration":
@@ -247,7 +276,7 @@ def validate_check(c, root, seen):
             raise ValueError(f"{name}: files must be a project-relative suite pattern")
         if not strings(c.get("suite_argv")) or c["suite_argv"].count("{suite}") != 1:
             raise ValueError(f"{name}: suite_argv needs one {{suite}} argument")
-    elif kind == "regression":
+    elif kind in {"regression", "historical-replay"}:
         relative_path(c.get("case"))
         inside(root, c["case"])
     elif kind == "anti-pattern":
@@ -289,13 +318,16 @@ def validate(raw, root, allow_empty=False):
     if (
         not isinstance(manifest, dict)
         or not {"version", "checks"} <= manifest.keys()
-        or manifest.keys() - {"version", "checks", "bootstrap", "non_source_paths"}
+        or manifest.keys()
+        - {"version", "checks", "bootstrap", "non_source_paths", "unmapped_source"}
     ):
         raise ValueError(
             "quality.json requires version and checks, with optional bootstrap"
         )
     if type(manifest["version"]) is not int or manifest["version"] != 1:
         raise ValueError("unsupported policy version (expected 1)")
+    if manifest.get("unmapped_source", "block") not in ("block", "warn-until-scoped"):
+        raise ValueError("unmapped_source must be block or warn-until-scoped")
     exclusions = manifest.get("non_source_paths", [])
     if not isinstance(exclusions, list):
         raise TypeError("non_source_paths must be a list of repository-relative paths")
@@ -377,7 +409,10 @@ def checks_passed(checks, results):
         return False
     return all(
         r.get("status") == "passed"
-        or (r.get("status") == "warning" and c.get("mode") == "review")
+        or (
+            r.get("status") == "warning"
+            and (c.get("mode") == "review" or c.get("on_incomplete") == "warn")
+        )
         for c, r in zip(checks, results)
     )
 
@@ -434,6 +469,20 @@ def run_check(root, check, phase, policy_checks, comparison):
     try:
         if check["kind"] == "review-required":
             result = {"status": "failed", "detail": check["reason"]}
+        elif check["kind"] == "test-evidence-review":
+            supplied = any(
+                c["kind"] in {"test-report", "junit"}
+                and c.get("cwd", ".") == check.get("cwd", ".")
+                for c in policy_checks
+            )
+            result = {
+                "status": "passed" if supplied else "warning",
+                "detail": "Test report producer configured."
+                if supplied
+                else check["reason"],
+            }
+        elif check["kind"] == "evidence-review":
+            result = review_evidence(policy_checks)
         elif check["kind"] == "suite-registration":
             result = suite_registration(check, root, policy_checks)
         elif check["kind"] == "anti-pattern":
@@ -537,6 +586,13 @@ def print_result(report, selected_count, json_output):
         print(
             f"{passed}/{selected_count - len(advisory)} {'bootstrap steps' if phase == 'bootstrap' else 'required checks'} passed."
         )
+        pending = [
+            c["id"]
+            for c in report["checks"]
+            if c["role"] == "required" and c["status"] == "warning"
+        ]
+        if pending:
+            print("Required checks with incomplete evidence: " + ", ".join(pending))
         if advisory:
             print(
                 f"{sum(c['status'] == 'warning' for c in advisory)}/{len(advisory)} advisory checks need review."
@@ -603,6 +659,15 @@ def verify(
         "status": "passed",
         "checks": [],
     }
+    if check_writes is None:
+        check_writes = head is not None
+        if not check_writes:
+            report["tracked_writes"] = {
+                "status": "warning",
+                "detail": "Tracked-write evidence requires a Git commit.",
+            }
+            if not json_output:
+                print(report["tracked_writes"]["detail"])
     before = tracked_state(root) if check_writes else None
     comparison = read_comparison(root, base, policy, selected)
     for check in selected:
@@ -655,7 +720,15 @@ def verify(
             )
             report["changes"] = changes
             if changes["unmapped"]:
-                report["status"] = "failed"
+                if policy.get("unmapped_source") == "warn-until-scoped" and not any(
+                    c.get("applies_to") or c["kind"] == "imports" for c in selected
+                ):
+                    changes["mapping_warning"] = (
+                        "No project source scopes configured. Supply applies_to to enforce unmapped changes."
+                    )
+                    changes["review"].append(changes["mapping_warning"])
+                else:
+                    report["status"] = "failed"
             summary = render(changes, report["checks"])
         if write_finding:
             summary += "\n" + write_finding
@@ -701,7 +774,8 @@ def parse_args():
         if name in {"verify", "check"}:
             action.add_argument(
                 "--check-writes",
-                action="store_true",
+                action=argparse.BooleanOptionalAction,
+                default=None,
                 help="fail if verification changes Git-tracked state",
             )
             action.add_argument(
@@ -736,7 +810,13 @@ def parse_args():
     )
     init.add_argument("--dry-run", action="store_true")
     init.add_argument(
+        "--refresh-defaults",
+        action="store_true",
+        help="add applicable defaults to an existing owner policy",
+    )
+    init.add_argument(
         "--enforcement-probe",
+        default="github",
         metavar="github|PATH",
         help="read live merge requirements using GitHub or a trusted probe executable",
     )
@@ -783,16 +863,50 @@ def parse_args():
     return parser.parse_args()
 
 
+def use_shared_runtime(distribution, pin):
+    shared = runtime_store() / pin
+    if not shared.exists():
+        try:
+            install_runtime(distribution, pin)
+        except OSError as exc:
+            if exc.errno not in {errno.EACCES, errno.EPERM, errno.EROFS}:
+                raise  # A read-only cache can use the pinned vendored copy.
+    if shared.is_dir() and distribution != shared:
+        if runner_digest(shared) != pin:
+            raise ValueError("shared verification runtime differs from its pin")
+        os.execv(
+            sys.executable,
+            [
+                sys.executable,
+                "-I",
+                str(shared / "quality"),
+                "--project",
+                str(distribution),
+                "--pin",
+                pin,
+                *sys.argv[1:],
+            ],
+        )
+
+
 def main(distribution):
     args = parse_args()
     try:
         root = args.project.resolve() if args.project else distribution
         pin = runner_digest(distribution)
-        for expected in (args.pin, getattr(args, "install_pin", None)):
+        project_pin = distribution / ".quality-version"
+        installed_pin = (
+            project_pin.read_text(encoding="ascii").strip()
+            if project_pin.exists()
+            else None
+        )
+        for expected in (installed_pin, args.pin, getattr(args, "install_pin", None)):
             if expected is not None and expected != pin:
                 raise ValueError(
                     f"runner digest mismatch: expected {expected}, found {pin}"
                 )
+        if installed_pin and not args.pin and not args.project:
+            use_shared_runtime(distribution, pin)
         if args.action == "checks":
             list_checks(root, args.json)
             return 0
@@ -823,6 +937,16 @@ def main(distribution):
             )
             return 0
         if args.action == "init":
+            if args.pin and args.project and not (root / ".quality").is_dir():
+                args.thin = True
+            if (
+                args.project
+                and not args.release
+                and (root / ".quality-release").is_file()
+            ):
+                args.release = (
+                    (root / ".quality-release").read_text(encoding="ascii").strip()
+                )
             install(
                 distribution,
                 pin,

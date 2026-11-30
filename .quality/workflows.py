@@ -111,6 +111,32 @@ def parse_step(step, index, job_name, path, defaults):
                 and not entry.get("allows_failure")
                 and set(settings) <= {"fetch-depth", "persist-credentials"}
             )
+        if (
+            re.fullmatch(
+                r"(?:actions/setup-node|astral-sh/setup-uv)@[a-zA-Z0-9._-]+",
+                step["uses"],
+            )
+            and set(step) <= {"name", "uses", "with"}
+            and set(settings)
+            <= {
+                "version",
+                "node-version",
+                "node-version-file",
+                "cache",
+                "cache-dependency-path",
+                "enable-cache",
+            }
+            and all(
+                isinstance(v, str) and re.fullmatch(r"[a-zA-Z0-9._/-]+", v)
+                for k, v in settings.items()
+                if k in {"node-version", "node-version-file", "version"}
+            )
+        ):
+            entry["tool_setup"] = {
+                k: v
+                for k, v in settings.items()
+                if k in {"node-version", "node-version-file", "version"}
+            }
         entry["runtime"] = {
             k: settings[k]
             for k in (

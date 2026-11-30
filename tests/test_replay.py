@@ -97,7 +97,9 @@ class ReplayEvidence(unittest.TestCase):
                 parent = git("rev-parse", "HEAD")
                 git("commit", "-q", "--allow-empty", "-m", "keep deferred policy")
                 case.update(parent=parent, fix=git("rev-parse", "HEAD"))
-                with self.assertRaisesRegex(ValueError, "review-test.*review-required"):
+                with self.assertRaisesRegex(
+                    ValueError, "Expected 1 native checks, found 0"
+                ):
                     driver["replay"]("local", parent_dir / "drift", str(source))
 
     def test_website_comparison_requires_the_entire_reported_suite(self):

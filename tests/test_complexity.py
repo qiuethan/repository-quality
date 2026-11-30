@@ -48,7 +48,12 @@ class ComplexityReview(unittest.TestCase):
         plan = self.install()
         checks = plan["policy"]["checks"]
         self.assertEqual(
-            [(c["kind"], c["mode"]) for c in checks], [("complexity-review", "review")]
+            [
+                (c["kind"], c["mode"])
+                for c in checks
+                if c["kind"] == "complexity-review"
+            ],
+            [("complexity-review", "review")],
         )
         config = self.repo / "quality.json"
         policy = json.loads(config.read_text())
@@ -97,7 +102,10 @@ class ComplexityReview(unittest.TestCase):
     def test_default_respects_owner_removal_explicit_config_and_applicability(self):
         source = self.repo / "unit.py"
         source.rename(self.repo / "manual.txt")
-        self.assertEqual(self.cli("init", ".", "--dry-run")["policy"]["checks"], [])
+        self.assertNotIn(
+            "complexity-review",
+            [c["kind"] for c in self.cli("init", ".", "--dry-run")["policy"]["checks"]],
+        )
         (self.repo / "manual.txt").rename(source)
         cfg = {
             "version": 1,
@@ -133,8 +141,9 @@ class ComplexityReview(unittest.TestCase):
         self.assertEqual(preview, plan)
         self.assertEqual(workflow.read_text(), original)
         integration = plan["ci"]["integration"]
-        self.assertEqual(integration["status"], "proposed")
-        step = integration["edit"]["step"]
+        self.assertEqual(integration["status"], "managed")
+        self.assertTrue((self.repo / ".github/workflows/quality.yml").is_file())
+        step = integration["alternative"]["step"]
         self.assertEqual(step["run"], "./quality verify")
         self.assertIn("QUALITY_DIFF_BASE", step["env"])
         base = self.git("rev-parse", "HEAD")
@@ -156,6 +165,7 @@ class ComplexityReview(unittest.TestCase):
             "check", "complexity-growth", "--base", "HEAD", QUALITY_DIFF_BASE=base
         )
         self.assertEqual(explicit["checks"][0]["findings"], [])
+        (self.repo / ".github/workflows/quality.yml").unlink()
         workflow.write_text(
             original.replace(
                 "run: make check",
@@ -203,7 +213,12 @@ fs.writeFileSync(report, JSON.stringify(rows));
             "init", ".", "--add-check", str(rule), "--add-check", str(required)
         )
         self.assertEqual(
-            [c["id"] for c in plan["policy"]["checks"]], ["flow", "source"]
+            [
+                c["id"]
+                for c in plan["policy"]["checks"]
+                if c["kind"] in {"artifact", "complexity-review"}
+            ],
+            ["flow", "source"],
         )
         rules.write_text("route\nwhen local\n")
         self.assertEqual(self.cli("verify")["checks"][0]["status"], "passed")
@@ -251,7 +266,7 @@ fs.writeFileSync(report, JSON.stringify(rows));
         self.install()
         path = self.repo / "quality.json"
         config = json.loads(path.read_text())
-        rule = config["checks"][0]
+        rule = next(c for c in config["checks"] if c["kind"] == "complexity-review")
         rule["threshold"] = 1
         (self.repo / "unit.py").write_text("def select(x):\n    return x or 0\n")
         config["checks"].append(
@@ -263,7 +278,14 @@ fs.writeFileSync(report, JSON.stringify(rows));
         )
         path.write_text(json.dumps(config))
         report = self.cli("verify", code=1)
-        self.assertEqual([c["status"] for c in report["checks"]], ["warning", "failed"])
+        self.assertEqual(
+            {
+                c["id"]: c["status"]
+                for c in report["checks"]
+                if c["id"] in {"broken", "complexity-growth"}
+            },
+            {"complexity-growth": "warning", "broken": "failed"},
+        )
         for change in (
             {"threshold": True},
             {"mode": "block"},
@@ -271,6 +293,9 @@ fs.writeFileSync(report, JSON.stringify(rows));
             {"exclude": "src"},
         ):
             with self.subTest(change=change):
-                config["checks"][0] = dict(rule, **change)
+                index = next(
+                    i for i, c in enumerate(config["checks"]) if c["id"] == rule["id"]
+                )
+                config["checks"][index] = dict(rule, **change)
                 path.write_text(json.dumps(config))
                 self.assertEqual(self.cli("verify", code=2)["status"], "error")

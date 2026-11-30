@@ -78,6 +78,8 @@ class QualityCLI(unittest.TestCase):
         self.assertEqual(changed_policy["runner_sha256"], provenance["runner_sha256"])
         with (self.repo / ".quality/checks.py").open("a") as file:
             file.write("\n# local customization\n")
+        self.assertIn("digest mismatch", self.run_report(2)["detail"])
+        (self.repo / ".quality-version").unlink()
         self.assertNotEqual(
             self.run_report(0)["provenance"]["runner_sha256"],
             provenance["runner_sha256"],
@@ -584,7 +586,8 @@ class QualityCLI(unittest.TestCase):
         self.assertEqual(guide.read_text().count("./quality verify"), 1)
         discovered = json.loads((target / "quality.json").read_text())["checks"]
         self.assertEqual(
-            [(c["id"], c["kind"]) for c in discovered], [("test", "junit")]
+            [(c["id"], c["kind"]) for c in discovered if c["kind"] == "junit"],
+            [("test", "junit")],
         )
         (target / "quality").write_text("locally edited")
         result = invoke(self.launcher, "init", str(target))

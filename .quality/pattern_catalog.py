@@ -1,4 +1,4 @@
-"""Preview opt-in native lint rules and live assertions without running project code."""
+"""Discover applicable native lint rules and live assertions without running project code."""
 
 import json
 import re

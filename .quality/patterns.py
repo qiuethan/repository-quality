@@ -270,6 +270,8 @@ def evaluate(root, check, changes, ranges, renames, comparison_error):
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         errors.append(str(exc))
     status = "error" if errors else "failed" if findings else "passed"
+    if errors and check.get("on_incomplete") == "warn":
+        status = "failed" if findings else "warning"
     if status != "passed" and check["mode"] == "review":
         status = "warning"
     return {

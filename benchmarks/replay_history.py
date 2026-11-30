@@ -98,7 +98,12 @@ def measure(
         report = json.loads(observed)
         checks = report.get("checks", [])
         statuses = {c["id"]: c["status"] for c in checks}
-        gating = [c for c in checks if c.get("role") != "advisory"]
+        gating = [
+            c
+            for c in checks
+            if c.get("role") != "advisory"
+            and not (c.get("kind") == "anti-pattern" and c["status"] == "warning")
+        ]
         advisory_ok = all(
             c["status"] in {"passed", "warning"}
             for c in checks
@@ -217,7 +222,7 @@ def measure_state(case, root, env, state, preview):
                 state,
                 "proposed CI step",
                 failure=markers,
-                success=f"{len(case['native'])}/{len(case['native'])} required checks passed.",
+                success="Verification passed.",
             )
         )
     return outcomes
@@ -247,7 +252,9 @@ def measure_required_case(root, env, revision, selection):
 
 
 def check_native_comparison(checks, case):
-    checks = [c for c in checks if c.get("mode") != "review"]
+    checks = [
+        c for c in checks if c.get("mode") != "review" and c["kind"] != "anti-pattern"
+    ]
     expected = case["native"]
     if len(checks) != len(expected):
         raise ValueError(f"Expected {len(expected)} native checks, found {len(checks)}")
@@ -267,6 +274,13 @@ def check_native_comparison(checks, case):
                 f"Generated check {check['id']} ({check['kind']}) differs from the pinned native comparison. "
                 "Review the proposed policy before comparing results."
             )
+
+
+def native_preview(plan):
+    integration = plan["ci"]["integration"]
+    if "alternative" in integration:
+        return {"status": "proposed", "edit": integration["alternative"]}
+    return integration
 
 
 def replay(name, scratch, source=None):
@@ -347,7 +361,7 @@ def replay(name, scratch, source=None):
             )
         )
         check_native_comparison(plan["policy"]["checks"], case)
-        preview = plan["ci"]["integration"]
+        preview = native_preview(plan)
         if name == "website" and (
             preview["status"] != "proposed" or preview["edit"]["job"] != "build"
         ):

@@ -63,6 +63,22 @@ def probe_enforcement(target, probe):
     }
 
 
+def review_hosting(check, root):
+    probe = root / check["probe"] if "probe" in check else "github"
+    evidence = probe_enforcement(root, probe)
+    pending = [
+        name for name, value in evidence.get("rules", {}).items() if value is not True
+    ]
+    detail = f"Hosted merge protection {evidence['status']}. {evidence['detail']}"
+    if pending:
+        detail += " Confirm " + ", ".join(pending) + "."
+    return {
+        "status": "passed" if evidence["status"] == "confirmed" else "warning",
+        "detail": detail,
+        "evidence": evidence,
+    }
+
+
 def command_key(cwd, argv):
     if argv == ["npm", "test"]:
         argv = ["npm", "run", "test"]
@@ -154,7 +170,11 @@ def job_candidate(workflow, job, checks):
 
 def integration_preview(inventory, policy, workflow_action):
     result = {"status": "review", "hosted_enforcement": "unverified", "candidates": []}
-    required = [c for c in policy["checks"] if c.get("mode") != "review"]
+    required = [
+        c
+        for c in policy["checks"]
+        if c.get("mode") != "review" and c["kind"] != "anti-pattern"
+    ]
     if not required:
         result["reason"] = "Choose the required policy checks first."
         return result

@@ -128,6 +128,17 @@ def local_choice(check, aggregate):
     return "review", "review this entry point and its prerequisites"
 
 
+def review_entry(check, name, reason):
+    entry = {
+        "id": name,
+        "kind": "review-required",
+        "reason": f"{check['source']} ({check['command']}): {reason}.",
+    }
+    if check["command"].split()[-1] == "test":
+        entry.update(kind="test-evidence-review", mode="review", cwd=check["cwd"])
+    return entry
+
+
 def adoption(root, inventory):
     declarations = inventory["checks"]
     aggregate = next(
@@ -141,7 +152,12 @@ def adoption(root, inventory):
         ),
         None,
     )
-    policy = {"version": 1, "bootstrap": [], "checks": []}
+    policy = {
+        "version": 1,
+        "bootstrap": [],
+        "checks": [],
+        "unmapped_source": "warn-until-scoped",
+    }
     decisions = []
     used = set()
     npm_setup = set()
@@ -182,11 +198,7 @@ def adoption(root, inventory):
         if action == "review-required":
             name = check["command"].split()[-1]
             policy["checks"].append(
-                {
-                    "id": check_id(check["cwd"], "review-" + name),
-                    "kind": "review-required",
-                    "reason": f"{check['source']} ({check['command']}): {reason}. Replace this entry with a verified check or explicitly remove it after review.",
-                }
+                review_entry(check, check_id(check["cwd"], "review-" + name), reason)
             )
         if action not in {"required", "bootstrap"}:
             continue
