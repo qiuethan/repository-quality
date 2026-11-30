@@ -331,6 +331,20 @@ def node_checks(source, raw, files):
             )
             for stage in stages
         )
+        if simple and name in {"typecheck", "build"}:
+            details["script_body"] = body
+        if (
+            name == "test"
+            and body.strip() == "jest"
+            and any(
+                isinstance(group, dict)
+                and isinstance(group.get("jest"), str)
+                and group["jest"].strip()
+                for group in (pkg.get("devDependencies"), pkg.get("dependencies"))
+            )
+        ):
+            details["declared_jest"] = True
+            details["script_body"] = body
         result.append(
             {
                 "source": source.as_posix(),
@@ -338,11 +352,6 @@ def node_checks(source, raw, files):
                 "command": command,
                 "description": f"Run the package-defined {name} script",
                 "tool_chain": [s.strip() for s in stages] if simple else [],
-                **(
-                    {"script_body": body}
-                    if simple and name in {"typecheck", "build"}
-                    else {}
-                ),
                 "kind": kind,
                 "review_reasons": reasons,
                 "prerequisites": prereqs,

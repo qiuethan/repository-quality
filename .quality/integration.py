@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from adoption import native_argv
 from checks import unique_keys
 
 
@@ -70,7 +71,7 @@ def command_key(cwd, argv):
 
 def job_candidate(workflow, job, checks):
     required = [
-        command_key(c.get("cwd", "."), c["argv"]) if c["kind"] == "command" else None
+        command_key(c.get("cwd", "."), argv) if (argv := native_argv(c)) else None
         for c in checks
     ]
     matches = []

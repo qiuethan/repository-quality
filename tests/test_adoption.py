@@ -481,6 +481,37 @@ jobs:
             "on: push\njobs: {}\n",
         )
 
+    def test_discovered_jest_suite_preserves_ci_scope_and_requires_fresh_evidence(self):
+        manifest = {"scripts": {"test": "jest"}, "devDependencies": {"jest": "30.5.2"}}
+        self.put("app/package.json", json.dumps(manifest))
+        self.put(
+            ".github/workflows/test.yml",
+            "on: pull_request\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm test\n        working-directory: app\n",
+        )
+        self.put("app/node_modules/.bin/jest", "#!/bin/sh\nexit 0\n")
+        (self.repo / "app/node_modules/.bin/jest").chmod(0o755)
+        plan = self.plan()
+        rule = plan["policy"]["checks"][0]
+        self.assertEqual(
+            (rule["kind"], rule.get("format")), ("test-report", "jest-json")
+        )
+        self.assertEqual(plan["ci"]["integration"]["status"], "proposed")
+
+        def run():
+            p = subprocess.run(
+                [self.repo / "quality", "verify", "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            return json.loads(p.stdout)["checks"][0]["detail"].lower()
+
+        self.assertIn("report", run())
+        manifest["scripts"]["test"] = "jest --listTests"
+        self.put("app/package.json", json.dumps(manifest))
+        self.assertIn("declaration", run())
+
     def test_inferred_node_gate_requires_executed_tests(self):
         self.put("package.json", '{"scripts":{"test":"node --test"}}')
         self.plan()

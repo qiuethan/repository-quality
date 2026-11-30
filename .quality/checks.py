@@ -12,6 +12,8 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 
+from jest_report import passed_cases as jest_cases
+
 
 def unique_keys(pairs):
     obj = {}
@@ -129,7 +131,7 @@ def named_root_case(case, cwd):
         return True
 
 
-def junit_report(path, check, cwd):
+def junit_cases(path, check, cwd):
     if not path.is_file():
         raise ValueError("missing or invalid JUnit report: no report file")
     try:
@@ -182,12 +184,24 @@ def junit_report(path, check, cwd):
             and int(suite.attrib["tests"]) != sum(1 for _ in suite.iter("testcase"))
         ):
             raise ValueError("JUnit case count disagrees with the reported total")
+    return [(case.get("classname", ""), case.get("name")) for case in cases]
+
+
+def test_count(path, check, cwd):
+    if check.get("format") == "jest-json":
+        if not path.is_file():
+            raise ValueError("missing Jest JSON report")
+        cases = jest_cases(json.loads(path.read_bytes(), object_pairs_hook=unique_keys))
+        label = "Jest"
+    else:
+        cases = junit_cases(path, check, cwd)
+        label = "JUnit"
     minimum = check.get("minimum_tests", 1)
     if len(cases) < minimum:
         raise ValueError(
-            f"JUnit recorded {len(cases)} tests, expected at least {minimum}"
+            f"{label} recorded {len(cases)} tests, expected at least {minimum}"
         )
-    executed = {(case.get("classname", ""), case.get("name")) for case in cases}
+    executed = set(cases)
     for case in check.get("required_cases", ()):
         if (case["classname"], case["name"]) not in executed:
             raise ValueError(
@@ -264,23 +278,31 @@ def command(check, root, changed=None, *, env=None):
             }
     cwd = inside(root, check.get("cwd", "."))
     with tempfile.TemporaryDirectory(prefix="repo-quality-") as tmp:
-        report = Path(tmp) / "report.xml"
-        argv = [
-            sys.executable
-            if a == "{python}"
-            else a.replace("{junit}", str(report)).replace("{coverage}", str(report))
-            for a in check["argv"]
-        ]
+        report = Path(tmp) / (
+            "report.json" if check.get("format") == "jest-json" else "report.xml"
+        )
+        argv = []
+        for arg in check["argv"]:
+            if arg == "{python}":
+                argv.append(sys.executable)
+            elif check["kind"] == "test-report":
+                argv.append(arg.replace("{report}", str(report)))
+            else:
+                argv.append(
+                    arg.replace("{junit}", str(report)).replace(
+                        "{coverage}", str(report)
+                    )
+                )
         result = execute(argv, cwd, check.get("timeout", 300), env=env)
-        if result["status"] == "passed" and check["kind"] == "junit":
+        if result["status"] == "passed" and check["kind"] in {"junit", "test-report"}:
             try:
-                result["tests"] = junit_report(report, check, cwd)
+                result["tests"] = test_count(report, check, cwd)
                 result["detail"] = f"{result['tests']} test case(s) passed"
             except ValueError as e:
                 result.update(status="failed", detail=str(e))
-        elif result["status"] == "failed" and check["kind"] == "junit":
+        elif result["status"] == "failed" and check["kind"] in {"junit", "test-report"}:
             try:
-                junit_report(report, check, cwd)
+                test_count(report, check, cwd)
             except ValueError as e:
                 result["detail"] += f"; {e}"
         if result["status"] == "passed" and check["kind"] == "coverage":

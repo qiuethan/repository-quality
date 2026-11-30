@@ -5,6 +5,7 @@ import re
 import sys
 from pathlib import Path
 
+from adoption import native_argv
 from inspection import Sources, inspect_repo
 
 JEST = re.compile(
@@ -28,7 +29,7 @@ def local_file(files, cwd, name):
 def reruns(root, check, output):
     cwd = Path(check.get("cwd", "."))
     files = Sources(root)
-    argv = check["argv"]
+    argv = native_argv(check) or check["argv"]
     suggestions = []
     if argv in (["npm", "run", "test"], ["npm", "test"]):
         failed_files = dict.fromkeys(JEST.findall(output))

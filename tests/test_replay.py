@@ -100,6 +100,42 @@ class ReplayEvidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "review-test.*review-required"):
                     driver["replay"]("local", parent_dir / "drift", str(source))
 
+    def test_website_comparison_requires_the_entire_reported_suite(self):
+        checks = [
+            {
+                "id": "client." + cmd,
+                "kind": "command",
+                "cwd": "client",
+                "argv": ["npm", "run", cmd],
+            }
+            for cmd in ("lint", "typecheck", "test")
+        ]
+        case = driver["CASES"]["website"]
+        compare = driver["check_native_comparison"]
+        with self.assertRaises(ValueError):
+            compare(checks, case)
+        checks[-1].update(
+            kind="test-report",
+            format="jest-json",
+            argv=["npm", "run", "test", "--", "--json", "--outputFile={report}"],
+        )
+        compare(checks, case)
+        checks[-1]["argv"].append("--onlyChanged")
+        with self.assertRaises(ValueError):
+            compare(checks, case)
+
+    def test_passing_installed_report_needs_an_executed_case_count(self):
+        for kind in ("test-report", "junit"):
+            check = {"id": "suite", "kind": kind, "status": "passed"}
+            for count in (None, 0, True, 1):
+                with self.subTest(kind=kind, count=count):
+                    if count is not None:
+                        check["tests"] = count
+                    self.assertEqual(
+                        self.result(json.dumps({"checks": [check]}), 0, installed=True),
+                        type(count) is int and count > 0,
+                    )
+
     def test_specific_assertion_and_exit_are_both_required(self):
         markers = ["provider regression", "Received: false"]
         self.assertTrue(

@@ -38,7 +38,7 @@
       "kind": "stdout",
       "expected": "Test suite executed and passed.\n",
       "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_quality.py"],
-      "applies_to": ["quality", ".quality/runner.py", ".quality/setup.py", ".quality/checks.py", ".quality/feedback.py", ".quality/boundaries.py", "tests/test_quality.py"]
+      "applies_to": ["quality", ".quality/runner.py", ".quality/setup.py", ".quality/checks.py", ".quality/jest_report.py", ".quality/feedback.py", ".quality/boundaries.py", "tests/test_quality.py"]
     },
     {
       "id": "inspection-tests",

@@ -212,7 +212,17 @@ def review_changes(root, base, files, policy):
                         and old.get("expected") != new["expected"]
                     ):
                         detail = "expected stdout changed"
-                    elif new["kind"] == "junit":
+                    elif new["kind"] in {"junit", "test-report"}:
+                        prior = old.get("required_cases", [])
+                        if isinstance(prior, list):
+                            for case in prior:
+                                if isinstance(case, dict) and case not in new.get(
+                                    "required_cases", []
+                                ):
+                                    review.append(
+                                        f"Required test case removed from {name}: "
+                                        f"{case.get('classname')!r} / {case.get('name')!r}"
+                                    )
                         before, after = (
                             old.get("minimum_tests", 1),
                             new.get("minimum_tests", 1),

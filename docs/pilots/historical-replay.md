@@ -46,6 +46,20 @@ The website replay derived the proposed step independently at the faulty parent 
 
 These runs establish local failure propagation for the proposed step. Hosted PR and merge-queue runs and branch rules remain unverified.
 
+## Executed Jest cases on the website
+
+The installer selected the website’s declared `client.test` script and added Jest’s JSON output flags. The project can require a named case in the generated policy. For this replay we selected the upstream test that evaluates the production flag with empty credentials. The installer has no knowledge of flags or credentials. [Upstream assertion and fix](https://github.com/UTMIST/UTMIST/commit/a9751fcafdc9481f171e199c2ac1362dddb01cfe)
+
+| Checkout and policy | Installed result |
+| --- | --- |
+| Original faulty parent, discovered policy | Passed. All 276 cases ran and accepted the old behavior. |
+| Same parent, with the named case required | Failed. The report lacked the selected case. |
+| Faulty parent, with the upstream test file | Failed. The provider returned true and the caller received false. Lint and typecheck passed. |
+| Upstream repair | Passed. All 281 cases ran, including the named case. |
+| Repair plus a comment-only edit | Passed. All 281 cases ran. |
+
+The report establishes that a selected test executed. The assertion in the test determines which behavior it can distinguish. A maintainer can use the replay to evaluate an assertion before making it required. One repeated local CI-step run encountered a Jest worker crash in an unrelated suite on the fixed checkout. The verifier failed that run. An isolated repeat produced all 24 expected outcomes, including the proposed CI step on the faulty, fixed and comment-only inputs.
+
 ## Repeat the experiment
 
 For the focused assertions alone, the installed product now accepts a regression case from any project. With the revisions available locally, run `./quality replay examples/regressions/website.json --repo /path/to/UTMIST` or `./quality replay examples/regressions/misty.json --repo /path/to/Misty`. On separate faulty and fixed checkouts the website recipe observed the false provider value and then four passing credential cases. The Misty recipe observed POST in place of DELETE and then four passing guard-release cases. Both recorded the same fixed test bytes for each side. [Recipe fields and exit codes](../../README.md#replay-historical-defects)
@@ -56,7 +70,5 @@ From Repository Quality, select the website's Node 24.19.0 on PATH, with npm, Gi
 python3 benchmarks/replay_history.py misty
 python3 benchmarks/replay_history.py website
 ```
-
-The current website installer proposes a blocking `client.review-test` entry for the pinned Jest script. The historical benchmark stops and names that difference because its recorded comparison requires the original three native commands. The focused website recipe above remains a separate experiment with its own pinned assertion.
 
 Supply `--source /path/to/clone` to read the two revisions from an existing Git clone. A matching nonzero exit and the case-specific assertion are required to credit a detection. The focused success control also requires evidence that the selected cases actually ran. An unexpected result makes the benchmark exit nonzero. The regular toolkit suite exercises the scoring logic offline. [Replay driver and pinned inputs](../../benchmarks/replay_history.py)

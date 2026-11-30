@@ -58,6 +58,8 @@ The 72 numbered techniques are the backlog for the installer. **Fit** records th
 
 **Item 35 is available for JUnit evidence.** Two project-owned producers report the same assertion through the installed verifier. The PR summary retains their failure messages alongside the tested commit, including when the comparison base is missing. [CLI acceptance tests](../tests/test_changes.py)
 
+**Website evidence for items 29 and 33–35.** The installed gate accepted all 276 original cases on the faulty website. Requiring the upstream provider case caught its absence, and adding its assertion exposed the incorrect return value. The repair and a comment-only control each passed with 281 executed cases. Projects can express the same named-case policy with JUnit XML or Jest JSON. [Website replay](pilots/historical-replay.md#executed-jest-cases-on-the-website)
+
 ### Acceptance criteria for the partial tactics
 
 The inventory began this expansion with 23 partial tactics. **29, 33–35 and 58** now have installed-launcher evidence. The table covers that entire set and identifies the evidence needed for the remaining work. Each project keeps ownership of its behavioral assertions and deployment permissions.

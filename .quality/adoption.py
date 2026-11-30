@@ -4,10 +4,25 @@ import re
 
 from workflows import MANAGERS
 
+JEST_REPORT_ARGV = ["npm", "run", "test", "--", "--json", "--outputFile={report}"]
+
 TEST_REPORT_ARGS = {
     "vitest run": ["--reporter=junit", "--outputFile={junit}"],
     "node --test": ["--test-reporter=junit", "--test-reporter-destination={junit}"],
 }
+
+
+def native_argv(check):
+    """Return the unfiltered native invocation when only evidence flags were added."""
+    if check["kind"] == "command":
+        return check["argv"]
+    if (
+        check["kind"] == "test-report"
+        and check["format"] == "jest-json"
+        and check["argv"] == JEST_REPORT_ARGV
+    ):
+        return ["npm", "run", "test"]
+    return None
 
 
 def recognized_script(name, chain):
@@ -90,7 +105,10 @@ def local_choice(check, aggregate):
             if (
                 words[0] == "npm"
                 and len(check.get("tool_chain", [])) == 1
-                and check["tool_chain"][0] in TEST_REPORT_ARGS
+                and (
+                    check["tool_chain"][0] in TEST_REPORT_ARGS
+                    or check.get("declared_jest")
+                )
             ):
                 return "required", "test command supports a fresh executed-case report"
             return (
@@ -194,6 +212,17 @@ def adoption(root, inventory):
                 spec["argv"] = ["{python}", "-m", "pytest"]
             spec["kind"] = "junit"
             spec["argv"].append("--junitxml={junit}")
+        elif argv == ["npm", "run", "test"] and check.get("declared_jest"):
+            spec.update(
+                kind="test-report",
+                format="jest-json",
+                argv=JEST_REPORT_ARGV.copy(),
+                declaration={
+                    "file": check["source"],
+                    "keys": ["scripts", "test"],
+                    "value": check["script_body"],
+                },
+            )
         elif argv == ["npm", "run", "test"]:
             spec["kind"] = "junit"
             script = check["tool_chain"][0]

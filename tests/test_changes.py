@@ -281,6 +281,7 @@ class ChangeReport(unittest.TestCase):
             "kind": "junit",
             "argv": ["{python}", "-V", "{junit}"],
             "minimum_tests": 5,
+            "required_cases": [{"classname": "cart", "name": "total"}],
         }
         state = {
             "id": "count",
@@ -292,10 +293,14 @@ class ChangeReport(unittest.TestCase):
         self.commit()
         del weights["sha256"]
         del junit["minimum_tests"]
+        del junit["required_cases"]
         state["expected"] = "0\n"
         self.policy([weights, junit, state])
         findings = self.report(1)["changes"]["review"]
         self.assertIn("Required check count: expected stdout changed", findings)
+        self.assertIn(
+            "Required test case removed from unit: 'cart' / 'total'", findings
+        )
         self.assertTrue(any("5 to 1" in f for f in findings), findings)
         self.assertTrue(any("digest removed" in f for f in findings), findings)
 

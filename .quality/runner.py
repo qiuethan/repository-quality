@@ -54,6 +54,16 @@ FIELDS = {
         "include_ignored",
         "applies_to",
     },
+    "test-report": {
+        "format",
+        "argv",
+        "cwd",
+        "timeout",
+        "applies_to",
+        "minimum_tests",
+        "required_cases",
+        "declaration",
+    },
     "junit": {
         "argv",
         "fixture",
@@ -77,6 +87,7 @@ RUN = {
     "metrics": metrics,
     "stdout": stdout_check,
     "junit": junit,
+    "test-report": command,
     "artifact": artifact,
     "imports": imports,
     "regression": run_live,
@@ -114,6 +125,13 @@ def validate_command(c, root):
         c["expected"].encode("utf-8")
     if "named_root_cases" in c and type(c["named_root_cases"]) is not bool:
         raise ValueError(f"{name}: named_root_cases must be boolean")
+    if kind == "test-report" and (
+        c.get("format") not in ("junit", "jest-json")
+        or not any("{report}" in a for a in c["argv"])
+    ):
+        raise ValueError(
+            f"{name}: choose a supported test report format (junit, jest-json) and write to {{report}}"
+        )
     if kind == "junit" and not any("{junit}" in a for a in c["argv"]):
         raise ValueError(f"{name}: the JUnit command must write to {{junit}}")
     if "fixture" in c:
@@ -179,7 +197,7 @@ def validate_check(c, root, seen):
             inside(root, scope)
             if ".." in Path(scope).parts or any(ch in scope for ch in "*?[]"):
                 raise ValueError(f"{name}: use literal file or directory scopes")
-    if kind in {"command", "junit", "coverage", "stdout", "metrics"}:
+    if kind in {"command", "junit", "test-report", "coverage", "stdout", "metrics"}:
         validate_command(c, root)
     elif kind == "comment-review":
         inside(root, c.get("cwd", "."))
@@ -426,7 +444,7 @@ def run_check(root, check, phase, policy_checks, comparison):
         result = {"status": "error", "detail": f"{type(e).__name__}: {e}"}
     if (
         phase != "bootstrap"
-        and check["kind"] in {"command", "junit"}
+        and check["kind"] in {"command", "junit", "test-report"}
         and result["status"] == "failed"
         and result.get("output")
     ):
