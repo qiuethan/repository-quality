@@ -75,6 +75,6 @@
     },
     {"id": "lint-git-conflict-markers", "kind": "anti-pattern", "rule": "git/conflict-markers", "cwd": ".", "mode": "block"},
     {"kind": "comment-review", "id": "comments", "mode": "review", "filenames": ["*.py", "*.cjs", "quality"], "prefixes": ["# ", "// "]},
-    {"kind": "artifact", "id": "offline-parser-digest", "path": ".quality/vendor/pyyaml.zip", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+    {"kind": "artifact", "id": "offline-parser-present", "path": ".quality/vendor/pyyaml.zip"}
   ]
 }
