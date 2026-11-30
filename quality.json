@@ -6,6 +6,19 @@
   ],
   "checks": [
     {
+      "id": "independent-test-suites",
+      "kind": "suite-registration",
+      "files": "tests/test_*.py",
+      "suite_argv": ["{python}", "{suite}"],
+      "applies_to": ["quality.json"]
+    },
+    {
+      "id": "check-dispatch-tests",
+      "kind": "command",
+      "argv": ["{python}", "tests/test_check_dispatch.py"],
+      "applies_to": [".quality/runner.py", "quality.json", "AGENTS.md", "tests/test_check_dispatch.py"]
+    },
+    {
       "id": "portability-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_portability.py"],

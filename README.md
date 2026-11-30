@@ -23,6 +23,24 @@ cd repository-quality
 
 The verifier’s own `quality.json` is an installed policy. Alongside its tests, it reviews comments above changed code, blocks new merge-conflict markers, and checks the vendored parser against its pinned digest. Run `./quality verify --base origin/main` to see those checks on this branch. [Verifier policy](quality.json)
 
+### Run the checks separately or together
+
+```sh
+./quality checks                         # List check IDs, roles and kinds
+./quality check portability-tests        # Run this project's portability suite
+./quality verify                         # Run every check in policy order
+```
+
+Each independent check has one stable ID. Use an ID from the project's own list. Both execution commands support `--json`, `--base` and `--check-writes`. A focused report has phase `check` and covers only that ID. The full run also evaluates repository-wide PR rules when given a base. The CI job summary lists a result for each check under the required **Repository verification** status.
+
+The aggregate attempts every check after an ordinary failure. It requires one result per declared ID and a pass from every required check. Advisory warnings are allowed. A check that calls this project's verifier recursively fails with a diagnostic. Each repository keeps its native tools and can add its own checks through `init --add-check`.
+
+To enforce one check per suite, install a `suite-registration` rule. Choose the file pattern and the exact command your project uses to run one suite. The rule compares policy entries with files on disk and fails on missing registrations, duplicates, or an empty match. `{suite}` is one argument containing the file path relative to the rule's working directory. Only checks in that same working directory count. This example registers the rule for shell suites.
+
+```json
+{"id": "independent-shell-suites", "kind": "suite-registration", "files": "tests/*.sh", "suite_argv": ["sh", "{suite}"]}
+```
+
 ## Adopt it in a repository
 
 From this checkout, preview and apply an install into an existing project directory.
@@ -260,6 +278,7 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 
 | Kind | What establishes a pass |
 | --- | --- |
+| `suite-registration` | Each file selected by `files` has one policy check matching `suite_argv` in the same `cwd`. |
 | `command` | The exact argument list starts and exits zero before its timeout. Use this for compilers, format checks, and tools with reliable exit codes. A command alone cannot detect a test runner that reports success after skipping its tests. |
 | `stdout` | The command exits zero and prints the exact nonempty UTF-8 value in `expected`, including any final newline. Stderr is kept for diagnostics. A missing value or a mismatch fails the check. |
 | `junit` | The command exits zero and writes a fresh JUnit XML file to `{junit}`. It must contain at least `minimum_tests` cases (default 1), with matching declared totals and zero skips, failures, or errors. |

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from pathlib import Path
 
 
@@ -232,6 +233,42 @@ def command(check, root, changed=None, *, env=None):
             except (OSError, ET.ParseError, ValueError) as exc:
                 result.update(status="failed", detail=f"Coverage report: {exc}")
         return result
+
+
+def suite_registration(check, root, policy_checks):
+    cwd = inside(root, check.get("cwd", "."))
+    commands = defaultdict(list)
+    for candidate in policy_checks:
+        if "argv" in candidate and inside(root, candidate.get("cwd", ".")) == cwd:
+            commands[tuple(candidate["argv"])].append(candidate["id"])
+    registrations = {}
+    issues = []
+    for path in sorted(cwd.glob(check["files"])):
+        inside(root, str(path.relative_to(root)))
+        if path.is_file():
+            suite = path.relative_to(cwd).as_posix()
+            argv = tuple(
+                suite if arg == "{suite}" else arg for arg in check["suite_argv"]
+            )
+            ids = commands.get(argv, [])
+            registrations[suite] = ids
+            if len(ids) != 1:
+                issues.append(
+                    f"{suite}: "
+                    + (
+                        "registered by " + ", ".join(ids)
+                        if ids
+                        else "missing independent check"
+                    )
+                )
+    if not registrations:
+        issues.append(f"no suites matched {check['files']!r}")
+    return {
+        "status": "failed" if issues else "passed",
+        "detail": "; ".join(issues)
+        or f"{len(registrations)} suites each have one independent check",
+        "registrations": registrations,
+    }
 
 
 def stdout_check(check, root):
