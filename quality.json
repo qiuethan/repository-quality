@@ -9,7 +9,7 @@
       "id": "portability-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_portability.py"],
-      "applies_to": ["README.md", ".quality/setup.py", ".quality/runner.py", ".quality/checks.py", "examples/e2e-journey.json", "tests/test_portability.py"]
+      "applies_to": ["README.md", ".quality/setup.py", ".quality/runner.py", ".quality/checks.py", "examples/e2e-journey.json", "benchmarks/website-gallery", "tests/test_portability.py"]
     },
     {
       "id": "anti-pattern-tests",

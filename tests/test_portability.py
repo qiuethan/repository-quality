@@ -3,6 +3,8 @@
 import json
 import re
 import shlex
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -243,6 +245,51 @@ if not Path("no-evidence").exists():
                         previous.add(cleaned)
                         for flag in flags:
                             (repo / flag).unlink()
+
+    def test_website_pilot_reports_browser_and_readiness_errors_and_closes_port(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            pilot = repo / "quality-pilot"
+            shutil.copytree(ROOT / "benchmarks/website-gallery", pilot)
+            (pilot / "playwright.py").write_text(
+                'raise ImportError("pilot browser unavailable")\n'
+            )
+            client = repo / "client"
+            server = client / "node_modules/next/dist/bin/next"
+            server.parent.mkdir(parents=True)
+            server.write_text("""
+const http = require("node:http");
+const fs = require("node:fs");
+const server = http.createServer((req, res) => {
+    res.statusCode = req.url === "/projects" ? Number(fs.readFileSync("status")) : 404;
+    res.end();
+});
+server.listen(0, "127.0.0.1", () => {
+    const port = server.address().port;
+    fs.writeFileSync("port", String(port));
+    console.log("Local: http://127.0.0.1:" + port);
+});
+""")
+            self.cli(repo, "init", repo, "--add-check", pilot / "check.json")
+            for status in (200, 503):
+                with self.subTest(status=status):
+                    (client / "status").write_text(str(status))
+                    check = self.cli(repo, "verify", code=1)["checks"][0]
+                    self.assertEqual(check["fixture"]["prepare"]["status"], "passed")
+                    self.assertEqual(check["fixture"]["cleanup"]["status"], "passed")
+                    ready = check["fixture"]["ready"]
+                    if status == 200:
+                        self.assertEqual(ready["status"], "passed")
+                        self.assertIn("pilot browser unavailable", check["output"])
+                        self.assertIn("search filters and restores", check["detail"])
+                    else:
+                        self.assertEqual(ready["status"], "failed")
+                        self.assertIn("503", ready["output"])
+                        self.assertIn("Fixture ready", check["detail"])
+                    port = int((client / "port").read_text())
+                    with socket.socket() as probe:
+                        probe.settimeout(2)
+                        self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0)
 
     def test_required_case_identity_and_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:

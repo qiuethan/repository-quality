@@ -1,0 +1,14 @@
+{
+  "id": "website-gallery-search",
+  "kind": "junit",
+  "cwd": "client",
+  "timeout": 180,
+  "fixture": {
+    "prepare": ["{python}", "../quality-pilot/fixture.py", "prepare"],
+    "ready": ["{python}", "../quality-pilot/fixture.py", "ready"],
+    "cleanup": ["{python}", "../quality-pilot/fixture.py", "cleanup"]
+  },
+  "argv": ["{python}", "../quality-pilot/journey.py", "{junit}"],
+  "required_cases": [{"classname": "website.projects", "name": "search filters and restores the gallery"}],
+  "applies_to": ["client/src/features/public-site/pages/projects.tsx"]
+}
