@@ -203,7 +203,7 @@ def coverage_report(report, source_root, root, changes):
     }
 
 
-def command(check, root, changed=None):
+def command(check, root, changed=None, *, env=None):
     cwd = inside(root, check.get("cwd", "."))
     with tempfile.TemporaryDirectory(prefix="repo-quality-") as tmp:
         report = Path(tmp) / "report.xml"
@@ -213,7 +213,7 @@ def command(check, root, changed=None):
             else a.replace("{junit}", str(report)).replace("{coverage}", str(report))
             for a in check["argv"]
         ]
-        result = execute(argv, cwd, check.get("timeout", 300))
+        result = execute(argv, cwd, check.get("timeout", 300), env=env)
         if result["status"] == "passed" and check["kind"] == "junit":
             try:
                 result["tests"] = junit_report(report, check)
@@ -231,6 +231,54 @@ def command(check, root, changed=None):
                 result.update(coverage_report(report, source, root, changed or {}))
             except (OSError, ET.ParseError, ValueError) as exc:
                 result.update(status="failed", detail=f"Coverage report: {exc}")
+        return result
+
+
+def junit(check, root):
+    if "fixture" not in check:
+        return command(check, root)
+    cwd = inside(root, check.get("cwd", "."))
+    with tempfile.TemporaryDirectory(prefix="quality-fixture-") as directory:
+        env = {**os.environ, "QUALITY_FIXTURE_DIR": directory}
+        stages = {}
+
+        def hook(name):
+            argv = [
+                sys.executable if arg == "{python}" else arg
+                for arg in check["fixture"][name]
+            ]
+            try:
+                return execute(argv, cwd, check.get("timeout", 300), env=env)
+            except (OSError, ValueError) as exc:
+                return {"status": "error", "detail": str(exc)}
+
+        try:
+            for name in ("prepare", "ready"):
+                stages[name] = hook(name)
+                if stages[name]["status"] != "passed":
+                    result = {
+                        **stages[name],
+                        "detail": f"Fixture {name}: {stages[name]['detail']}",
+                    }
+                    break
+            else:
+                try:
+                    result = command(check, root, env=env)
+                except (OSError, ValueError) as exc:
+                    result = {"status": "error", "detail": str(exc)}
+        finally:
+            stages["cleanup"] = hook("cleanup")
+        cleanup = stages["cleanup"]
+        if cleanup["status"] != "passed":
+            if result["status"] == "passed":
+                result = {
+                    **cleanup,
+                    "tests": result["tests"],
+                    "detail": f"fixture cleanup: {cleanup['detail']}",
+                }
+            else:
+                result["detail"] += f"; fixture cleanup: {cleanup['detail']}"
+        result["fixture"] = stages
         return result
 
 
