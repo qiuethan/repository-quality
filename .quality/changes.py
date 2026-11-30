@@ -359,7 +359,7 @@ def render(changes, results):
     statuses = {r["id"]: r["status"] for r in results}
     lines = [f"Changes since {changes['base'][:12]}"]
     for result in results:
-        if result["kind"] == "anti-pattern":
+        if result["kind"] in {"anti-pattern", "comment-review"}:
             count = result.get("files_selected")
             scope = (
                 "file selection unavailable"

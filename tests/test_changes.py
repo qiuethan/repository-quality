@@ -80,6 +80,50 @@ class ChangeReport(unittest.TestCase):
         (self.repo / "new module.py").unlink()
         self.assertEqual(self.report(0)["changes"]["unmapped"], [])
 
+    def test_comment_review_uses_project_syntax_and_the_requested_base(self):
+        programs = (
+            ("note.py", "#", "print(1)", "print(2)", ["{python}"]),
+            ("note.cjs", "//", "console.log(1)", "console.log(2)", ["node"]),
+        )
+        checks = [
+            {"id": name, "kind": "command", "argv": [*tool, name], "applies_to": [name]}
+            for name, _, _, _, tool in programs
+        ]
+        self.policy(
+            [
+                *checks,
+                {
+                    "id": "comments",
+                    "kind": "comment-review",
+                    "mode": "review",
+                    "filenames": ["note.*"],
+                    "prefixes": ["# ", "// "],
+                },
+            ]
+        )
+        for name, marker, first, _, _ in programs:
+            self.write(name, f"{marker} Print one.\n{first}\n")
+        self.commit()
+        base = self.git("rev-parse", "HEAD")
+        for name, marker, _, second, _ in programs:
+            self.write(name, f"{marker} Print one.\n{second}\n")
+        self.commit()
+        self.assertEqual(self.report(0)["checks"][-1]["status"], "passed")
+        result = self.report(0, base)["checks"][-1]
+        self.assertEqual(result["status"], "warning")
+        self.assertEqual(
+            [(f["path"], f["line"]) for f in result["findings"]],
+            [("note.cjs", 1), ("note.py", 1)],
+        )
+        for name, marker, _, second, _ in programs:
+            self.write(name, f"{marker} Print two.\n{second}\n")
+        self.assertEqual(self.report(0, base)["checks"][-1]["findings"], [])
+        self.write("note.py", "# Print one.\n")
+        self.assertEqual(self.report(0, base)["checks"][-1]["findings"][0]["line"], 1)
+        missing = self.report(2, "absent-revision")["checks"][-1]
+        self.assertEqual(missing["status"], "warning")
+        self.assertIn("incomplete", missing["detail"])
+
     def test_check_writes_detects_an_edit_to_an_already_dirty_tracked_file(self):
         self.write("cart.py", "# user edit\n")
         for script, expected in (

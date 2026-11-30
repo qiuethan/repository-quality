@@ -20,6 +20,7 @@ from changes import (
     tracked_state,
 )
 from checks import artifact, command, inside, unique_keys
+from comment_review import review_comments
 from feedback import reruns
 from pattern_catalog import RULES
 from patterns import evaluate, renamed_paths
@@ -28,6 +29,7 @@ from rule_packs import validate_adapter
 from setup import install, install_runtime, runner_digest
 
 FIELDS = {
+    "comment-review": {"cwd", "filenames", "prefixes", "mode"},
     "command": {"argv", "cwd", "timeout", "applies_to"},
     "junit": {
         "argv",
@@ -142,6 +144,18 @@ def validate(raw, root, allow_empty=False):
                     raise ValueError(
                         f"{name}: coverage command must write to {{coverage}}"
                     )
+        elif kind == "comment-review":
+            inside(root, c.get("cwd", "."))
+            if c.get("mode") != "review":
+                raise ValueError(f"{name}: comment-review requires review mode")
+            if not strings(c.get("filenames")) or any(
+                "/" in f or "\\" in f for f in c["filenames"]
+            ):
+                raise ValueError(f"{name}: specify basename patterns in filenames")
+            if not strings(c.get("prefixes")) or any(
+                not p.strip() or "\n" in p or "\r" in p for p in c["prefixes"]
+            ):
+                raise ValueError(f"{name}: specify line comment prefixes")
         elif kind == "regression":
             relative_path(c.get("case"))
             inside(root, c["case"])
@@ -239,9 +253,9 @@ def verify(
     before = tracked_state(root) if check_writes else None
     changes, ranges = None, {}
     comparison_error = None
-    lint = any(c["kind"] == "anti-pattern" for c in selected)
+    needs_diff = any(c["kind"] in {"anti-pattern", "comment-review"} for c in selected)
     renames, lint_ranges = {}, {}
-    if base is not None or lint:
+    if base is not None or needs_diff:
         try:
             changes, ranges = compare(
                 root,
@@ -249,7 +263,7 @@ def verify(
                 policy,
                 pr_report=base is not None,
             )
-            if lint and any(f["status"] == "D" for f in changes["files"]):
+            if needs_diff and any(f["status"] == "D" for f in changes["files"]):
                 renames = renamed_paths(root, changes["base"])
         except ComparisonBaseError as exc:
             comparison_error = str(exc)
@@ -261,6 +275,10 @@ def verify(
             if check["kind"] == "anti-pattern":
                 result = evaluate(
                     root, check, changes, lint_ranges, renames, comparison_error
+                )
+            elif check["kind"] == "comment-review":
+                result = review_comments(
+                    root, check, changes, renames, comparison_error
                 )
             elif check["kind"] == "coverage":
                 scoped = {p: lines for p, lines in ranges.items() if applies(check, p)}

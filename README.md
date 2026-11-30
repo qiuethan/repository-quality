@@ -21,6 +21,8 @@ cd repository-quality
 ./quality verify --base HEAD
 ```
 
+The verifier’s own `quality.json` is an installed policy. Alongside its tests, it reviews comments above changed code, blocks new merge-conflict markers, and checks the vendored parser against its pinned digest. Run `./quality verify --base origin/main` to see those checks on this branch. [Verifier policy](quality.json)
+
 ## Adopt it in a repository
 
 From this checkout, preview and apply an install into an existing project directory.
@@ -141,6 +143,22 @@ Locally, `./quality verify` checks staged, unstaged and nonignored untracked cha
 
 For a recurring project-specific defect, keep a [replay case](#replay-historical-defects) in `regressions/*.json`. The preview shows the historical proof command and offers a live regression check once the named fixtures exist. That check runs the recipe's focused command on the working tree and requires both exit zero and its expected output markers. Put setup in the project's bootstrap. Use `./quality replay regressions/<case>.json` separately to establish the historical failure and passing control.
 
+### Review comments above edited code
+
+Save the following check as `comments.json`, choose the filename patterns and full-line comment prefixes used in your repository, and install it with `./quality init /path/to/project --add-check comments.json`. A prefix can be specific, such as `"// Invariant:"`, when only selected comments need review.
+
+```json
+{
+  "id": "comments",
+  "kind": "comment-review",
+  "mode": "review",
+  "filenames": ["*.py", "*.cjs", "quality"],
+  "prefixes": ["# ", "// "]
+}
+```
+
+The report points to an unchanged comment when the line immediately below it was inserted, replaced, or deleted. Local verification compares with `HEAD`. Use `--base` to include committed branch changes. This is a text heuristic for existing files. It can miss distant explanations, docstrings, and comments that were already stale at the comparison base. Review the wording and keep it when it still explains the code. An advisory alone leaves the exit status green.
+
 ### Preview integration with existing CI
 
 `./quality init /path/to/project --dry-run` compares the effective policy with the project's GitHub Actions PR jobs. When one job runs the same commands consecutively, in order and in the same directories, the preview identifies the workflow, job, and numbered steps to replace. It prints a single Bash step that runs `./quality verify` from the repository root. The proposed edit is advisory during both preview and installation.
@@ -217,6 +235,7 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 | `artifact` | `path` names a nonempty regular file. Set `sha256` to require the exact approved bytes. A checkpoint presence check alone says nothing about model accuracy. |
 | `imports` | The scanner finds files in `source` and rejects static imports into any `forbid` path. Both scanners can allow specific existing imports through a reviewed baseline. Missing paths, empty source coverage, syntax errors, and unsupported languages fail the check. |
 | `anti-pattern` | A selected native rule examines changed lines in its package. The report includes the base revision, file count, findings and analysis errors. |
+| `comment-review` | Git changes beneath a configured comment prefix prompt a human review. `filenames` selects basenames under the optional `cwd`. |
 | `regression` | The focused command in the named project case runs against current files, exits zero and emits every expected success marker. |
 
 `command` and `junit` accept `cwd` and a timeout in seconds (default 300). Arguments are passed directly to the executable. `{python}` selects the interpreter running the launcher. Activate the project's virtual environment before starting, or invoke `path/to/python quality verify`. Treat policy commands as project code and run untrusted pull requests with restricted credentials.
