@@ -35,6 +35,7 @@ from checks import (
     unique_keys,
 )
 from comment_review import review_comments
+from complexity import review_complexity, validate_complexity
 from feedback import reruns
 from metrics import metrics, validate_metrics
 from pattern_catalog import RULES
@@ -44,6 +45,15 @@ from rule_packs import validate_adapter
 from setup import install, install_runtime, runner_digest
 
 FIELDS = {
+    "complexity-review": {
+        "cwd",
+        "filenames",
+        "exclude",
+        "mode",
+        "argv",
+        "threshold",
+        "timeout",
+    },
     "comment-review": {"cwd", "filenames", "prefixes", "mode"},
     "command": {"argv", "cwd", "timeout", "applies_to", "declaration"},
     "stdout": {"argv", "expected", "cwd", "timeout", "applies_to"},
@@ -169,6 +179,24 @@ def validate_command(c, root):
             raise ValueError(f"{name}: coverage command must write to {{coverage}}")
 
 
+def validate_review(c, root):
+    name, kind = c["id"], c["kind"]
+    inside(root, c.get("cwd", "."))
+    if c.get("mode") != "review":
+        raise ValueError(f"{name}: {kind} requires review mode")
+    if not strings(c.get("filenames")) or any(
+        "/" in f or "\\" in f for f in c["filenames"]
+    ):
+        raise ValueError(f"{name}: specify basename patterns in filenames")
+    if kind == "complexity-review":
+        validate_command(c, root)
+        validate_complexity(c)
+    elif not strings(c.get("prefixes")) or any(
+        not p.strip() or "\n" in p or "\r" in p for p in c["prefixes"]
+    ):
+        raise ValueError(f"{name}: specify line comment prefixes")
+
+
 def validate_check(c, root, seen):
     if not isinstance(c, dict):
         raise TypeError("each check must be an object")
@@ -199,18 +227,8 @@ def validate_check(c, root, seen):
                 raise ValueError(f"{name}: use literal file or directory scopes")
     if kind in {"command", "junit", "test-report", "coverage", "stdout", "metrics"}:
         validate_command(c, root)
-    elif kind == "comment-review":
-        inside(root, c.get("cwd", "."))
-        if c.get("mode") != "review":
-            raise ValueError(f"{name}: comment-review requires review mode")
-        if not strings(c.get("filenames")) or any(
-            "/" in f or "\\" in f for f in c["filenames"]
-        ):
-            raise ValueError(f"{name}: specify basename patterns in filenames")
-        if not strings(c.get("prefixes")) or any(
-            not p.strip() or "\n" in p or "\r" in p for p in c["prefixes"]
-        ):
-            raise ValueError(f"{name}: specify line comment prefixes")
+    elif kind in {"comment-review", "complexity-review"}:
+        validate_review(c, root)
     elif kind == "review-required":
         if not isinstance(c.get("reason"), str) or not c["reason"].strip():
             raise ValueError(f"{name}: specify the decision needed")
@@ -391,7 +409,10 @@ class ChangeComparison:
 
 def read_comparison(root, base, policy, selected):
     comparison = ChangeComparison()
-    needs_diff = any(c["kind"] in {"anti-pattern", "comment-review"} for c in selected)
+    needs_diff = any(
+        c["kind"] in {"anti-pattern", "comment-review", "complexity-review"}
+        for c in selected
+    )
     if base is None and not needs_diff:
         return comparison
     try:
@@ -424,6 +445,8 @@ def run_check(root, check, phase, policy_checks, comparison):
                 comparison.renames,
                 comparison.error,
             )
+        elif check["kind"] == "complexity-review":
+            result = review_complexity(root, check, comparison)
         elif check["kind"] == "comment-review":
             result = review_comments(
                 root, check, comparison.changes, comparison.renames, comparison.error

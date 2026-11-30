@@ -15,3 +15,5 @@ For a change to policy, installation, or execution, demonstrate the same outcome
 ## Maintainability
 
 The `function-maintainability` and `adapter-function-maintainability` checks cover runtime and script functions in Python and JavaScript. The Python check also covers the registered `tests/test_*.py` suites and `benchmarks/`. Run either with `./quality check ID`. The project policy sets function length and parameter limits. Tighten an existing allowance when refactoring improves the measurement, and remove it when the function meets the limit. New allowances and limit changes require owner review.
+
+The `complexity-growth` check gives advisory feedback on changed functions. Review the before and after scores and simplify the code when it helps the next reader. A justified increase may be kept. Use `./quality check complexity-growth --base origin/main` to include committed branch changes.

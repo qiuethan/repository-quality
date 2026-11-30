@@ -150,6 +150,7 @@ class PatternTests(unittest.TestCase):
             set(rows),
             {
                 "git/conflict-markers",
+                "complexity-growth",
                 "jest/no-focused-tests",
                 "eslint-comments/disable-enable-pair",
                 "@typescript-eslint/no-floating-promises",

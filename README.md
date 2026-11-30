@@ -186,6 +186,29 @@ Locally, `./quality verify` checks staged, unstaged and nonignored untracked cha
 
 For a recurring project-specific defect, keep a [replay case](#replay-historical-defects) in `regressions/*.json`. The preview shows the historical proof command and offers a live regression check once the named fixtures exist. That check runs the recipe's focused command on the working tree and requires both exit zero and its expected output markers. Put setup in the project's bootstrap. Use `./quality replay regressions/<case>.json` separately to establish the historical failure and passing control.
 
+### Warn when function complexity grows
+
+From the toolkit checkout, preview and install the warning alongside your project's required checks.
+
+```sh
+./quality init /path/to/project --dry-run --enable-intent complexity-growth
+./quality init /path/to/project --enable-intent complexity-growth
+```
+
+The installer proposes the optional Lizard producer when it sees a supported source filename. Add `lizard==1.26.1` to the Python environment used by the launcher in development and CI, or supply your own producer. The installer only writes policy and runtime files. Review the selected `filenames`, the literal `exclude` paths relative to `cwd`, and the starting `threshold` of 10. The default selection excludes the installed toolkit in `.quality`. [Lizard's measurement and language support](https://github.com/terryyin/lizard#readme)
+
+Run `./quality check complexity-growth --base origin/main` from the target checkout to include committed branch changes. `./quality verify --base origin/main` includes the same warnings in the PR report. Without an explicit base, changes are measured against `HEAD`. The same analyzer processes the base and working-tree sources. A new function over the threshold, or an existing one that increases above it, gets a warning with its location and both scores. A score at the threshold, an unchanged high score and a decrease stay quiet. Git-detected file renames retain the prior measurements in scope. Function renames and moves between files can appear as new functions.
+
+The owner decides whether the additional decisions belong together. During rollout, mark findings in the PR review as useful, justified, or misleading. Capture missed examples as well. An incomplete measurement produces an advisory warning. Required checks and PR source mappings still determine whether verification passes. [Historical pilot results](docs/pilots/complexity-review.md)
+
+**Use another analyzer.** Install a `complexity-review` policy entry via `--add-check` with `mode: "review"`, a positive `threshold`, basename patterns in `filenames`, and your own `argv`, for example `["./checks/complexity", "{inputs}", "{report}"]`. The launcher runs that command once per nonempty side, from the configured `cwd`. Each input JSON object maps a repository-relative filename to a temporary copy of the source. Read the supplied copy for each key. Write fresh UTF-8 JSON to the report path with exactly the input keys. An example for a single source follows.
+
+```json
+{"src/router.flow": [{"name": "Router.route", "line": 8, "complexity": 12}]}
+```
+
+Report all functions, including scores below the threshold, and use an empty list for a file with no functions. Use a stable name within the file, independent of line position. If repeated names have different sets of scores across revisions and exceed the threshold, the report identifies the ambiguity for review. The generic check is independent of the source language. Accuracy depends on the analyzer's ability to recognize its input.
+
 ### Review comments above edited code
 
 Save the following check as `comments.json`, choose the filename patterns and full-line comment prefixes used in your repository, and install it with `./quality init /path/to/project --add-check comments.json`. A prefix can be specific, such as `"// Invariant:"`, when only selected comments need review.
@@ -293,6 +316,7 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 | `artifact` | `path` names a nonempty regular file. Set `sha256` to require the exact approved bytes. A checkpoint presence check alone says nothing about model accuracy. |
 | `imports` | The scanner finds files in `source` and rejects static imports into any `forbid` path. Both scanners can allow specific existing imports through a reviewed baseline. Missing paths, empty source coverage, syntax errors, and unsupported languages fail the check. |
 | `anti-pattern` | A selected native rule examines changed lines in its package. The report includes the base revision, file count, findings and analysis errors. |
+| `complexity-review` | An advisory comparison of function measurements against the Git base. New or increasing scores above the project threshold appear in the PR report. |
 | `comment-review` | Git changes beneath a configured comment prefix prompt a human review. `filenames` selects basenames under the optional `cwd`. |
 | `regression` | The focused command in the named project case runs against current files, exits zero and emits every expected success marker. |
 

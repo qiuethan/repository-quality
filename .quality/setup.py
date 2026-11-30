@@ -31,6 +31,8 @@ FILES = (
     ".quality/checks.py",
     ".quality/jest_report.py",
     ".quality/metrics.py",
+    ".quality/complexity.py",
+    ".quality/lizard_adapter.py",
     ".quality/comment_review.py",
     ".quality/feedback.py",
     ".quality/patterns.py",
@@ -510,7 +512,8 @@ def plan_install(origin, pin, target, options, validate):
     if release is not None:
         report["runtime"]["release"] = release
     if ci_action == "preserve" and any(
-        c["kind"] in {"anti-pattern", "comment-review"} for c in manifest["checks"]
+        c["kind"] in {"anti-pattern", "comment-review", "complexity-review"}
+        for c in manifest["checks"]
     ):
         report["review"].append(
             "For changed-line rules in existing PR jobs, fetch the target history and pass the target "

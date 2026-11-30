@@ -426,7 +426,7 @@ def render(changes, results):
     lines = [f"Changes since {changes['base'][:12]}"]
     lines.extend(check_diagnostics(results))
     for result in results:
-        if result["kind"] in {"anti-pattern", "comment-review"}:
+        if result["kind"] in {"anti-pattern", "comment-review", "complexity-review"}:
             count = result.get("files_selected")
             scope = (
                 "file selection unavailable"
