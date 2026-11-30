@@ -156,9 +156,9 @@ class AdoptionTests(unittest.TestCase):
 
                 def read():
                     self.put("remote.json", json.dumps(remote))
-                    return self.plan("--dry-run", "--enforcement-probe", "github")[
-                        "ci"
-                    ]["integration"]["enforcement_evidence"]
+                    return self.plan("--dry-run")["ci"]["integration"][
+                        "enforcement_evidence"
+                    ]
 
                 result = read()
                 self.assertEqual(result["status"], "confirmed")
@@ -192,7 +192,16 @@ jobs:
         self.put(".github/workflows/rust.yml", workflow)
         plan = self.plan("--dry-run")
         checks = plan["policy"]["checks"]
-        self.assertEqual(checks, [])
+        self.assertEqual(
+            [c["id"] for c in checks],
+            [
+                "lint-git-conflict-markers",
+                "complexity-growth",
+                "comments",
+                "project-evidence",
+                "merge-protection",
+            ],
+        )
         cargo = next(
             d
             for d in plan["discovery"]
@@ -211,7 +220,7 @@ jobs:
         ):
             with self.subTest(review=review):
                 self.put(".github/workflows/rust.yml", review)
-                self.assertEqual(self.plan("--dry-run")["policy"]["checks"], [])
+                self.assertEqual(self.plan("--dry-run")["policy"]["checks"], checks)
 
     def test_ci_preview_reuses_the_ordered_steps_and_propagates_the_gate_exit(self):
         self.put("expected", "42\n")
@@ -385,7 +394,7 @@ jobs:
         preview = self.plan("--dry-run")
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.plan(), preview)
-        self.assertEqual(preview["ci"]["action"], "preserve")
+        self.assertEqual(preview["ci"]["action"], "create")
         self.assertEqual(
             {tuple(c["argv"]) for c in preview["policy"]["checks"] if "argv" in c},
             {("npm", "run", "lint")},
@@ -435,7 +444,9 @@ jobs:
             ),
         )
         report = self.plan("--dry-run")
-        self.assertEqual(report["policy"]["checks"], [])
+        self.assertFalse(
+            any(c["kind"] == "command" for c in report["policy"]["checks"])
+        )
         self.assertTrue(all(d["decision"] == "review" for d in report["discovery"]))
         for recipe in (
             "false || true",
@@ -444,7 +455,12 @@ jobs:
         ):
             with self.subTest(recipe=recipe):
                 self.put("Makefile", "check: audit\naudit:\n\t" + recipe + "\n")
-                self.assertEqual(self.plan("--dry-run")["policy"]["checks"], [])
+                self.assertFalse(
+                    any(
+                        c["kind"] == "command"
+                        for c in self.plan("--dry-run")["policy"]["checks"]
+                    )
+                )
 
     def test_fast_aggregate_does_not_install_component_tests_twice(self):
         self.put(
@@ -455,7 +471,8 @@ jobs:
         self.put("bot/package.json", '{"scripts":{"test":"jest"}}')
         report = self.plan("--dry-run")
         self.assertEqual(
-            [c["argv"] for c in report["policy"]["checks"]], [["make", "check"]]
+            [c["argv"] for c in report["policy"]["checks"] if "argv" in c],
+            [["make", "check"]],
         )
         self.assertEqual(
             [c["argv"] for c in report["policy"]["bootstrap"]], [["make", "install"]]
@@ -495,7 +512,8 @@ jobs:
         self.assertEqual(
             (rule["kind"], rule.get("format")), ("test-report", "jest-json")
         )
-        self.assertEqual(plan["ci"]["integration"]["status"], "proposed")
+        self.assertEqual(plan["ci"]["integration"]["status"], "managed")
+        self.assertIn("alternative", plan["ci"]["integration"])
 
         def run():
             p = subprocess.run(

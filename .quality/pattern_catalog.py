@@ -1,4 +1,4 @@
-"""Preview opt-in native lint rules and live assertions without running project code."""
+"""Discover applicable native lint rules and live assertions without running project code."""
 
 import json
 import re
@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from checks import unique_keys
-from inspection import Sources
+from inspection import Sources, project_folders
+from lizard_adapter import DEFAULT_FILENAMES
 
 JEST = "jest/no-focused-tests"
 DISABLE = "eslint-comments/disable-enable-pair"
@@ -231,6 +232,55 @@ def regression_candidate(files, source, checks, used):
     }
 
 
+def complexity_candidate(root, checks, used):
+    existing = next(
+        (
+            c
+            for c in checks
+            if c["kind"] == "complexity-review" and c.get("cwd", ".") == "."
+        ),
+        None,
+    )
+    suffixes = {pattern[1:] for pattern in DEFAULT_FILENAMES}
+    if not existing and not any(
+        Path(name).suffix in suffixes
+        for _, names in project_folders(root)
+        for name in names
+    ):
+        return None
+    check = existing or {
+        "id": unique_id(used, "complexity-growth"),
+        "kind": "complexity-review",
+        "mode": "review",
+        "threshold": 10,
+        "filenames": DEFAULT_FILENAMES,
+        "exclude": [".quality"],
+        "argv": ["{python}", "-I", "-B", "{lizard}", "{inputs}", "{report}"],
+    }
+    return {
+        "id": check["id"],
+        "intent": "complexity-growth",
+        "rule": "complexity-growth",
+        "provider": "complexity-report",
+        "cwd": ".",
+        "file_scope": ", ".join(check["filenames"]),
+        "argv": check["argv"],
+        "policy_state": "review" if existing else "not-configured",
+        "native_evidence": {
+            "status": "unverified",
+            "detail": "Compare changed functions with their Git base.",
+        },
+        "prerequisites": []
+        if "{lizard}" in check["argv"]
+        else ["Project complexity report producer"],
+        "accepted": "An existing complex function improves or retains its score.",
+        "rejected": "A new or worsening function exceeds the reviewed threshold.",
+        "edit": None
+        if existing
+        else {"op": "add", "path": "/checks/-", "value": check},
+    }
+
+
 def preview(root, manifests, policy, notes, pack_rules):
     files = Sources(root)
     checks = policy["checks"]
@@ -319,6 +369,9 @@ def preview(root, manifests, policy, notes, pack_rules):
                 else None,
             }
         )
+    complexity = complexity_candidate(root, checks, used)
+    if complexity:
+        rows.append(complexity)
     directory = root / "regressions"
     if directory.is_dir() and directory.resolve() == directory:
         for path in sorted(directory.glob("*.json")):
@@ -331,7 +384,7 @@ def preview(root, manifests, policy, notes, pack_rules):
 
 
 def render_preview(rows):
-    lines = ["Anti-pattern checks (opt in through quality.json):"] if rows else []
+    lines = ["Rule catalog and policy selections:"] if rows else []
     for row in rows:
         lines.extend(
             [
@@ -339,7 +392,7 @@ def render_preview(rows):
                 f"    Accept: {row['accepted']} | Flag: {row['rejected']}",
             ]
         )
-        if "intent" in row:
+        if "intent" in row and row["edit"]:
             lines.append(
                 f"    --enable-intent {row['intent']} covers {row['file_scope']} in {row['cwd']}"
             )

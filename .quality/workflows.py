@@ -10,6 +10,10 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vendor" / "pyyaml.zip"))
 yaml = import_module("yaml")
 
+DIFF_BASE_ENV = {
+    "QUALITY_DIFF_BASE": "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+}
+
 MANAGERS = {"npm", "pnpm", "yarn", "bun"}
 NATIVE = {
     "pytest",
@@ -107,6 +111,32 @@ def parse_step(step, index, job_name, path, defaults):
                 and not entry.get("allows_failure")
                 and set(settings) <= {"fetch-depth", "persist-credentials"}
             )
+        if (
+            re.fullmatch(
+                r"(?:actions/setup-node|astral-sh/setup-uv)@[a-zA-Z0-9._-]+",
+                step["uses"],
+            )
+            and set(step) <= {"name", "uses", "with"}
+            and set(settings)
+            <= {
+                "version",
+                "node-version",
+                "node-version-file",
+                "cache",
+                "cache-dependency-path",
+                "enable-cache",
+            }
+            and all(
+                isinstance(v, str) and re.fullmatch(r"[a-zA-Z0-9._/-]+", v)
+                for k, v in settings.items()
+                if k in {"node-version", "node-version-file", "version"}
+            )
+        ):
+            entry["tool_setup"] = {
+                k: v
+                for k, v in settings.items()
+                if k in {"node-version", "node-version-file", "version"}
+            }
         entry["runtime"] = {
             k: settings[k]
             for k in (
@@ -119,19 +149,25 @@ def parse_step(step, index, job_name, path, defaults):
         }
     elif isinstance(step.get("run"), str):
         shell = step.get("shell", defaults.get("shell"))
-        entry["plain_run"] = shell in {None, "bash", "sh"} and set(step) <= {
+        plain_fields = {
             "name",
             "run",
             "working-directory",
             "shell",
         }
+        entry["plain_run"] = shell in {None, "bash", "sh"} and set(step) <= plain_fields
+        direct_verifier = entry["plain_run"] or (
+            shell in {None, "bash", "sh"}
+            and step.get("env") == DIFF_BASE_ENV
+            and set(step) <= plain_fields | {"env"}
+        )
         if re.search(r"\./quality[ \t]+verify\b", step["run"]):
             entry["verifier"] = (
                 "direct"
                 if step["run"].strip()
                 in {"./quality verify", "./quality verify --json"}
                 and cwd == "."
-                and entry["plain_run"]
+                and direct_verifier
                 else "review"
             )
         commands = (

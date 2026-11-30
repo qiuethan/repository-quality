@@ -90,6 +90,21 @@
       "applies_to": [".quality/replay.py", ".quality/runner.py", ".quality/changes.py", ".quality/checks.py", ".quality/setup.py", "tests/test_case_replay.py"]
     },
     {
+      "id": "complexity-tests",
+      "kind": "stdout",
+      "expected": "Test suite executed and passed.\n",
+      "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_complexity.py"],
+      "applies_to": [".quality/complexity.py", ".quality/lizard_adapter.py", ".quality/vendor", ".quality/pattern_catalog.py", ".quality/setup.py", "tests/test_complexity.py"]
+    },
+    {
+      "id": "complexity-growth",
+      "kind": "complexity-review",
+      "mode": "review",
+      "threshold": 10,
+      "filenames": ["*.py", "*.js", "*.cjs", "*.mjs"],
+      "argv": ["{python}", "-I", "-B", "{lizard}", "{inputs}", "{report}"]
+    },
+    {
       "id": "function-maintainability",
       "kind": "metrics",
       "argv": ["{python}", "-B", "scripts/measure_functions.py", "{metrics}"],
@@ -115,6 +130,10 @@
     },
     {"id": "lint-git-conflict-markers", "kind": "anti-pattern", "rule": "git/conflict-markers", "cwd": ".", "mode": "block"},
     {"kind": "comment-review", "id": "comments", "mode": "review", "filenames": ["*.py", "*.cjs", "quality"], "prefixes": ["# ", "// "]},
-    {"kind": "artifact", "id": "offline-parser-digest", "path": ".quality/vendor/pyyaml.zip", "sha256": "6cb8d0a93f74217258a6b42b55ada73c39f8dbbed1b9939748f85acae932f356"}
+    {"kind": "artifact", "id": "offline-parser-digest", "path": ".quality/vendor/pyyaml.zip", "sha256": "6cb8d0a93f74217258a6b42b55ada73c39f8dbbed1b9939748f85acae932f356"},
+    {"id": "lint-tests-typescript-eslint-comments-disable-enable-pair", "kind": "anti-pattern", "rule": "eslint-comments/disable-enable-pair", "cwd": "tests/typescript", "mode": "review"},
+    {"id": "project-evidence", "kind": "evidence-review", "mode": "review"},
+    {"id": "merge-protection", "kind": "hosting-review", "mode": "review"},
+    {"id": "default-policy-tests", "kind": "stdout", "expected": "Test suite executed and passed.\n", "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_defaults.py"], "applies_to": [".quality/defaults.py", ".quality/runner.py", ".quality/setup.py", "tests/test_defaults.py"]}
   ]
 }

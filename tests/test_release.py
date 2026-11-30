@@ -102,6 +102,37 @@ class ReleaseTests(unittest.TestCase):
         self.invoke(verify, 2)
         self.assertFalse((self.root / "data/repository-quality/runners").exists())
 
+    def test_first_use_of_thin_release_measures_complexity(self):
+        (self.repo / "quality.json").unlink()
+        (self.repo / "Makefile").write_text("check:\n\tgit --version\n")
+        source = self.repo / "cart.ts"
+        source.write_text("function price(x: number) {return x;}\n")
+        for args in (
+            ["init", "-q"],
+            ["add", "."],
+            [
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.org",
+                "commit",
+                "-qm",
+                "baseline",
+            ],
+        ):
+            subprocess.run(["git", *args], cwd=self.repo, check=True)
+        self.invoke(self.init)
+        branches = "".join(f"if (x === {i}) return {i};\n" for i in range(11))
+        source.write_text("function price(x: number) {\n" + branches + "return x;}\n")
+        report = self.invoke([self.repo / "quality", "verify", "--json"])
+        self.assertEqual(report["status"], "passed")
+        review = next(c for c in report["checks"] if c["id"] == "complexity-growth")
+        self.assertEqual(review["status"], "warning")
+        self.assertEqual(
+            [(f["name"], f["before"], f["after"]) for f in review["findings"]],
+            [("price", 1, 12)],
+        )
+
     def test_current_installer_preserves_and_runs_released_launcher(self):
         # Use the launcher bytes from the published v0.1.0 archive with an updated runtime pin.
         released = (ROOT / "tests/fixtures/v0.1.0/quality").read_bytes()

@@ -97,7 +97,9 @@ class ReplayEvidence(unittest.TestCase):
                 parent = git("rev-parse", "HEAD")
                 git("commit", "-q", "--allow-empty", "-m", "keep deferred policy")
                 case.update(parent=parent, fix=git("rev-parse", "HEAD"))
-                with self.assertRaisesRegex(ValueError, "review-test.*review-required"):
+                with self.assertRaisesRegex(
+                    ValueError, "Expected 1 native checks, found 0"
+                ):
                     driver["replay"]("local", parent_dir / "drift", str(source))
 
     def test_website_comparison_requires_the_entire_reported_suite(self):
@@ -165,6 +167,35 @@ class ReplayEvidence(unittest.TestCase):
                 json.dumps({"checks": checks}),
                 1,
                 failure=["wrong result"],
+                installed=True,
+            )
+        )
+
+    def test_advisory_does_not_supply_regression_evidence(self):
+        warning = {
+            "id": "complexity",
+            "role": "advisory",
+            "status": "warning",
+            "detail": "expected witness",
+        }
+        gate = {"id": "suite", "role": "required", "status": "passed"}
+        checks = [gate, warning]
+        self.assertTrue(self.result(json.dumps({"checks": checks}), 0, installed=True))
+        gate.update(status="failed", output="unrelated failure")
+        self.assertFalse(
+            self.result(
+                json.dumps({"checks": checks}),
+                1,
+                failure=["expected witness"],
+                installed=True,
+            )
+        )
+        gate["output"] = "expected witness"
+        self.assertTrue(
+            self.result(
+                json.dumps({"checks": checks}),
+                1,
+                failure=["expected witness"],
                 installed=True,
             )
         )

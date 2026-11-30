@@ -110,7 +110,10 @@ def run_live(check, root):
     case = json.loads(raw, object_pairs_hook=unique_keys)
     for path in validate_case(case):
         if not location(root, path).is_file():
-            raise ValueError(f"missing live regression fixture: {path}")
+            detail = f"missing live regression fixture: {path}"
+            if check.get("on_incomplete") == "warn":
+                return {"status": "warning", "detail": detail}
+            raise ValueError(detail)
     cwd = case.get("cwd", ".")
     markers = case["success_contains"]
     result = run_command(
@@ -213,27 +216,38 @@ def run_revision(directory, source, prefix, commit, fixtures, case, env, side):
     return result
 
 
+class MissingHistory(ValueError):
+    """The local checkout lacks a revision required by the declared recipe."""
+
+
 def replay_case(root, case):
     paths = validate_case(case)
-    local_git_vars = git(root, "rev-parse", "--local-env-vars").decode().splitlines()
-    env = {k: v for k, v in os.environ.items() if k not in local_git_vars}
-    source = Path(
-        os.fsdecode(git(root, "rev-parse", "--show-toplevel", env=env)).rstrip("\n")
-    )
-    prefix = root.relative_to(source.resolve())
-    commits = {
-        side: git(
-            root,
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            case[side] + "^{commit}",
-            env=env,
+    try:
+        local_git_vars = (
+            git(root, "rev-parse", "--local-env-vars").decode().splitlines()
         )
-        .decode()
-        .strip()
-        for side in ("bad", "good")
-    }
+        env = {k: v for k, v in os.environ.items() if k not in local_git_vars}
+        source = Path(
+            os.fsdecode(git(root, "rev-parse", "--show-toplevel", env=env)).rstrip("\n")
+        )
+        prefix = root.relative_to(source.resolve())
+        commits = {
+            side: git(
+                root,
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                case[side] + "^{commit}",
+                env=env,
+            )
+            .decode()
+            .strip()
+            for side in ("bad", "good")
+        }
+    except (ValueError, OSError) as exc:
+        raise MissingHistory(
+            f"Fetch the faulty and fixed revisions for replay: {exc}"
+        ) from exc
     if commits["bad"] == commits["good"]:
         raise ValueError("bad and good must resolve to different commits")
     fixtures = {}
@@ -278,6 +292,24 @@ def replay_case(root, case):
         "status": "passed"
         if all(r["status"] == "passed" for r in runs.values())
         else "failed",
+    }
+
+
+def run_historical(check, root):
+    raw = location(root, relative_path(check["case"])).read_bytes()
+    case = json.loads(raw, object_pairs_hook=unique_keys)
+    try:
+        report = replay_case(root, case)
+    except MissingHistory as exc:
+        if check.get("on_incomplete") == "warn":
+            return {"status": "warning", "detail": str(exc)}
+        raise
+    return {
+        "status": report["status"],
+        "detail": render_replay(report),
+        "case": check["case"],
+        "case_sha256": hashlib.sha256(raw).hexdigest(),
+        "runs": report["runs"],
     }
 
 

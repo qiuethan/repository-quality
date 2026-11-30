@@ -167,7 +167,11 @@ def python_tests(content):
 
 def review_changes(root, base, files, policy):
     review = []
-    cases = {c["case"] for c in policy["checks"] if c["kind"] == "regression"}
+    cases = {
+        c["case"]
+        for c in policy["checks"]
+        if c["kind"] in {"regression", "historical-replay"}
+    }
     for file in files:
         path, status = file["path"], file["status"]
         if path in INFRASTRUCTURE:
@@ -186,6 +190,12 @@ def review_changes(root, base, files, policy):
                     "Could not compare required checks in the previous policy"
                 )
                 continue
+            if old_policy.get("unmapped_source", "block") != policy.get(
+                "unmapped_source", "block"
+            ):
+                review.append(
+                    "Unmapped source policy changed. Review when an unverified source change can pass."
+                )
             if old_policy.get("non_source_paths", []) != policy.get(
                 "non_source_paths", []
             ):
@@ -426,7 +436,7 @@ def render(changes, results):
     lines = [f"Changes since {changes['base'][:12]}"]
     lines.extend(check_diagnostics(results))
     for result in results:
-        if result["kind"] in {"anti-pattern", "comment-review"}:
+        if result["kind"] in {"anti-pattern", "comment-review", "complexity-review"}:
             count = result.get("files_selected")
             scope = (
                 "file selection unavailable"

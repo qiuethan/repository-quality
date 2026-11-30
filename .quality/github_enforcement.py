@@ -1,4 +1,4 @@
-"""Read the default branch's GitHub.com merge rules. Invoked only on request."""
+"""Read the default branch's GitHub.com merge rules."""
 
 import json
 import re

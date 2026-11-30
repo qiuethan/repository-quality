@@ -148,7 +148,11 @@ class InstalledPolicy(unittest.TestCase):
                 adapter.chmod(0o755)
                 plan = self.cli(repo, "init", str(repo), "--dry-run")
                 self.assertEqual(
-                    [c["id"] for c in plan["policy"]["checks"]],
+                    [
+                        c["id"]
+                        for c in plan["policy"]["checks"]
+                        if c["kind"] == "metrics"
+                    ],
                     ["function-maintainability"],
                 )
                 self.cli(repo, "init", str(repo))

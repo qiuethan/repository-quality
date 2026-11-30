@@ -4,7 +4,7 @@ Repository Quality gives contributors and coding agents one command, `./quality 
 
 The runner requires Python 3.9+. Workflow inspection includes an offline YAML parser. The Python and TypeScript import checks are implemented here. TypeScript analysis uses Node and the consuming project's TypeScript installation.
 
-**Portability is a product requirement.** The shared verifier installs and evaluates checks that projects can implement with their choice of language and tools. Project-owned checks and opt-in rule packs carry stack-specific logic. Contributors verify new capabilities across tools. [Repository requirements](AGENTS.md#portability-requirement)
+**Portability is a product requirement.** The shared verifier installs and evaluates checks that projects can implement with their choice of language and tools. Project-owned checks and applicable rule packs carry stack-specific logic. Contributors verify new capabilities across tools. [Repository requirements](AGENTS.md#portability-requirement)
 
 The research catalog tracks each technique's fit, implementation status, and the next pilot evaluation. [Catalog and delivery status](docs/repository-quality-catalog.md#how-the-catalog-feeds-the-installer)
 
@@ -60,11 +60,32 @@ cd /path/to/project
 
 Preview and apply use the same inspection and installation plan. Review the commands, working directories, prerequisites, existing GitHub jobs, and checks that need a maintainer decision. JSON also lists the effective policy, each proposed file's final SHA-256, and the exact text appended to existing guidance files.
 
-The installer writes a launcher, source under `.quality/`, a project-owned `quality.json`, and a pointer in `AGENTS.md`. It adds the same command to an existing root Markdown README so contributors can find it from the project overview. In repositories with a pull request or merge-group workflow, the new policy runs locally and a maintainer controls integration with existing CI. The installer preserves a project-owned workflow at the proposed path and flags unreadable workflows for review. Otherwise it adds the included workflow. Commit the generated files so every contributor can run the same command. Repeat installation preserves existing instructions and policy, and reports conflicting runner files before writing.
+The installer writes a launcher, source under `.quality/`, a project-owned `quality.json`, and a pointer in `AGENTS.md`. It adds the same command to an existing root Markdown README so contributors can find it from the project overview. A new policy gets a separate PR and merge-queue workflow alongside existing jobs when its path and status are available. Existing verifier jobs, conflicting workflow files and unreadable workflows are surfaced for review. The installer preserves a project-owned workflow at the proposed path and flags unreadable workflows for review. Otherwise it adds the included workflow. Commit the generated files so every contributor can run the same command. Repeat installation preserves existing instructions and policy, and reports conflicting runner files before writing.
 
 Selection starts with a root `make check` when the inspected recipes qualify. Otherwise the installer considers standard package scripts and supported pytest setups. For npm scripts that run exactly `node --test` or `vitest run`, and for pytest, the installed gate requires a fresh report with executed cases. If the npm package declares Jest and its test script is exactly `jest`, the installer runs the same script with native JSON reporting. The check records the script declaration and requires a fresh, uninterrupted run with passing cases. Other package test commands need a maintainer to select an evidence producer. PR CI keeps its declared Cargo suites and guarded builds. Recognized package compiler and build scripts record the inspected declaration in policy. Changing it requires review. Informational or unrecognized typecheck invocations produce a blocking review entry. Explicit project policies and aggregate Make targets keep their own evidence contract. A known-bad change establishes what each gate actually catches.
 
 An empty policy fails verification. Supply an explicit policy with `--config path/to/quality.json` to install your own selection. An existing policy takes precedence over inferred candidates.
+
+### Feature defaults
+
+Run `./quality init PATH` to generate a project policy. From the project, run `./quality checks` for the installed IDs and roles, or `./quality verify` to run them. A warning names missing evidence. A configured required check that observes a defect fails verification.
+
+| Feature | What a plain install does |
+| --- | --- |
+| Repository inspection and agent instructions | Inspects manifests and CI, writes the launcher and policy, and adds the command to `AGENTS.md` and an existing root README. |
+| Native build, lint, typecheck and tests | Adopts recognizable commands or a qualifying root Make aggregate. Supported test runners must report executed cases. A test script with no recognized report warns until its package supplies a report-producing check. A typecheck that cannot establish compilation still requires review. |
+| Complexity and stale comments | Enables the bundled complexity analyzer for supported files and reviews changed code under an unchanged line comment. The initial complexity threshold is 10. Both checks warn. |
+| Anti-patterns | Enables conflict markers and every applicable catalog or rule-pack detector, including focused tests, hidden failures, blanket suppressions and floating promises. Confirmed findings follow each rule's block or review mode. An automatically selected detector with incomplete analysis reports a warning. |
+| Function size and parameters | Adopts `checks/measure-functions` when provided, with limits of 120 lines and 8 parameters. The evidence review identifies a missing producer. |
+| Coverage, architecture, named cases, E2E, artifacts and suite registration | Imports project-owned definitions from `quality-checks/*.json` during setup. The project supplies its actual commands, source scope, forbidden dependencies, journeys, observations and expected values. `project-evidence` lists missing definitions on every full run. |
+| Live regressions and historical proof | Discovers `regressions/*.json`, runs the live assertion when its fixtures are present and replays the faulty and fixed revisions independently. Missing live fixtures or history warn. Restoring a live fixture makes the next verification run it. A wrong result or a missing expected witness fails. |
+| PR and merge-queue verification | Adds a managed job alongside existing PR jobs when possible. It uses the event base, reports weakened policies or tests, and checks source mappings. A fresh policy warns about unmapped files until it has its first source scope. Further unmapped source changes then fail. Existing policies keep their mapping rule. The installer preserves project-owned jobs and flags conflicts. Thin-only installs require CI access to the shared runtime. |
+| Tracked writes and merge protection | Checks tracked writes during full and focused verification in a committed checkout. Actual writes fail. The installer and the installed `merge-protection` check read GitHub merge requirements. Missing or unreadable protections warn. A repository administrator applies hosted settings. |
+| Distribution | The default install pins the runtime, shares the verified copy through the user's cache and includes an offline fallback in the repo. A thin or private-release install can omit the fallback. A release-based installer carries its release tag to child installs. |
+
+**Supply evidence.** Put a single check definition in `quality-checks/NAME.json` and run plain init, or edit the project-owned `quality.json` directly. The installer validates definitions without running project commands. Editing an imported definition with an existing ID requires reconciling the policy. For a custom command or report, `evidence_for` can identify the project outcome it covers (`behavior`, `architecture`, or `end-to-end`). The declaration clears the setup warning for that outcome. The command's own assertion determines its verification result.
+
+**Existing policies.** Plain init preserves an owner's installed rules and thresholds. With a matching runtime, `./quality init PATH --refresh-defaults --dry-run` previews adding the new defaults to that policy. Remove `--dry-run` to apply them. Remove or narrow an installed rule in `quality.json` to opt out.
 
 ### Install a project-owned check
 
@@ -157,7 +178,7 @@ A thin install leaves CI provisioning to the repository owner. GitHub limits pub
 
 ### Select anti-pattern checks
 
-Select a quality policy by intent. The installer finds applicable analyzers, previews their commands and examples, and records the selected checks in the target repo. Agents and CI then run the same `./quality verify` command. For example, one selection enables the repository's applicable detectors for hidden failures.
+Fresh policies include all applicable detectors. To add individual rules to an existing policy, select a detector or intent. The installer previews their commands and examples. Agents and CI then run the same `./quality verify` command. For example, one selection enables the repository's applicable detectors for hidden failures.
 
 ```sh
 ./quality init /path/to/repo --dry-run --enable-intent hidden-failure
@@ -186,9 +207,27 @@ Locally, `./quality verify` checks staged, unstaged and nonignored untracked cha
 
 For a recurring project-specific defect, keep a [replay case](#replay-historical-defects) in `regressions/*.json`. The preview shows the historical proof command and offers a live regression check once the named fixtures exist. That check runs the recipe's focused command on the working tree and requires both exit zero and its expected output markers. Put setup in the project's bootstrap. Use `./quality replay regressions/<case>.json` separately to establish the historical failure and passing control.
 
+### Warn when function complexity grows
+
+Plain `./quality init /path/to/project` includes this advisory in a newly generated policy when a supported source filename is found. The runtime carries the pinned Lizard analyzer and its dependencies, so the default works offline after installation in both vendored and thin mode. Review the selected `filenames`, the literal `exclude` paths relative to `cwd`, and the starting `threshold` of 10. The default selection excludes the installed runtime in `.quality`. [Lizard's measurements](https://github.com/terryyin/lizard#readme)
+
+For an existing policy that lacks the warning, use the matching installer with `./quality init /path/to/project --enable-intent complexity-growth`. To disable it, remove the `complexity-review` entry from `quality.json`. Repeating plain init respects that choice.
+
+Run `./quality check complexity-growth --base origin/main` from the target checkout to include committed branch changes. `./quality verify --base origin/main` includes the same warnings in the PR report. With no explicit base, diff-based checks use `QUALITY_DIFF_BASE` if set, otherwise `HEAD`. An existing CI step can set this environment variable to the target commit and fetch its history to compare committed changes. Full PR mapping and reporting still require `--base`. The same analyzer processes the base and working-tree sources. A new function over the threshold, or an existing one that increases above it, gets a warning with its location and both scores. A score at the threshold, an unchanged high score and a decrease stay quiet. Git-detected file renames retain the prior measurements in scope. Function renames and moves between files can appear as new functions.
+
+The owner decides whether the additional decisions belong together. During rollout, mark findings in the PR review as useful, justified, or misleading. Capture missed examples as well. An incomplete measurement produces an advisory warning. Required checks and PR source mappings still determine whether verification passes. [Historical pilot results](docs/pilots/complexity-review.md)
+
+**Use another analyzer.** Install a `complexity-review` policy entry via `--add-check` with `mode: "review"`, a positive `threshold`, basename patterns in `filenames`, and your own `argv`, for example `["./checks/complexity", "{inputs}", "{report}"]`. The launcher runs that command once per nonempty side, from the configured `cwd`. Each input JSON object maps a repository-relative filename to a temporary copy of the source. Read the supplied copy for each key. Write fresh UTF-8 JSON to the report path with exactly the input keys. An example for a single source follows.
+
+```json
+{"src/router.flow": [{"name": "Router.route", "line": 8, "complexity": 12}]}
+```
+
+Report all functions, including scores below the threshold, and use an empty list for a file with no functions. Use a stable name within the file, independent of line position. If repeated names have different sets of scores across revisions and exceed the threshold, the report identifies the ambiguity for review. The generic check is independent of the source language. Accuracy depends on the analyzer's ability to recognize its input.
+
 ### Review comments above edited code
 
-Save the following check as `comments.json`, choose the filename patterns and full-line comment prefixes used in your repository, and install it with `./quality init /path/to/project --add-check comments.json`. A prefix can be specific, such as `"// Invariant:"`, when only selected comments need review.
+The generated `comments` check recognizes common line-comment prefixes. Edit its filename patterns and prefixes in `quality.json` to use project-specific syntax. A prefix can be specific, such as `"// Invariant:"`, when only selected comments need review.
 
 ```json
 {
@@ -206,7 +245,7 @@ The report points to an unchanged comment when the line immediately below it was
 
 `./quality init /path/to/project --dry-run` compares the effective policy with the project's GitHub Actions PR jobs. When one job runs the same commands consecutively, in order and in the same directories, the preview identifies the workflow, job, and numbered steps to replace. It prints a single Bash step that runs `./quality verify` from the repository root. The proposed edit is advisory during both preview and installation.
 
-The JSON field `ci.integration` distinguishes a proposed edit, a directly declared verifier, the installer-managed workflow, and cases needing review. A proposed edit includes the workflow file's SHA-256 so you can check that its step numbers still apply. Job or step conditions, tolerated failures, shell pipelines, split suites, or multiple matching jobs can require review. Trigger details describe the workflow's declared scope. GitHub ruleset enforcement requires separate confirmation.
+A managed job can include a consolidation edit under `ci.integration.alternative`. Review existing runtime declarations and provide any missing project tools. The JSON field `ci.integration` distinguishes a proposed edit, a directly declared verifier, the installer-managed workflow, and cases needing review. A proposed edit includes the workflow file's SHA-256 so you can check that its step numbers still apply. Job or step conditions, tolerated failures, shell pipelines, split suites, or multiple matching jobs can require review. Trigger details describe the workflow's declared scope. GitHub ruleset enforcement requires separate confirmation.
 
 To read the live merge requirements for the default branch of the target checkout, run:
 
@@ -214,9 +253,9 @@ To read the live merge requirements for the default branch of the target checkou
 ./quality init /path/to/project --dry-run --enforcement-probe github
 ```
 
-The optional GitHub.com probe uses the target's `origin` and the signed-in `gh` account. It checks for the **Repository verification** status from GitHub Actions, an independent PR approval, code-owner review for owned paths, and fresh approval after new changes. It credits active rulesets whose bypass lists are visible and empty. Classic protection and unreadable settings can leave requirements unverified. Code ownership is matched against the PR's base branch. Inspect the actual PR for approvals and check results.
+The default GitHub.com probe uses the target's `origin` and the signed-in `gh` account. It checks for the **Repository verification** status from GitHub Actions, an independent PR approval, code-owner review for owned paths, and fresh approval after new changes. It credits active rulesets whose bypass lists are visible and empty. Classic protection and unreadable settings can leave requirements unverified. Code ownership is matched against the PR's base branch. Inspect the actual PR for approvals and check results.
 
-For another host, pass the path to a trusted probe executable. The installer runs it in the target checkout, including during preview. On success it reads one JSON object from stdout with a `target` string and a `rules` object containing `verification`, `independent_review`, `code_owner_review`, and `fresh_approval`. Each value is `true` (required), `false` (missing), or `null` (unknown). The optional `detail` string explains limitations. JSON plans expose this evidence under `ci.integration.enforcement_evidence`. Ordinary installation stays offline. This report inspects settings and leaves their administration to the maintainer.
+For another host, pass the path to a trusted probe executable. The installer runs it in the target checkout, including during preview. On success it reads one JSON object from stdout with a `target` string and a `rules` object containing `verification`, `independent_review`, `code_owner_review`, and `fresh_approval`. Each value is `true` (required), `false` (missing), or `null` (unknown). The optional `detail` string explains limitations. JSON plans expose this evidence under `ci.integration.enforcement_evidence`. A missing connection or insufficient access produces a warning. To use a different host during verification, set the installed hosting check’s `probe` to a repository-relative executable. The probe reads settings. A repository administrator applies them.
 
 On disposable website checkouts the proposed step failed on a real regression and passed on its fix. Misty's split jobs produced a review result. [Pilot results and reproduction](docs/pilots/historical-replay.md#ci-integration-preview)
 
@@ -231,6 +270,8 @@ Run either command from the toolkit or from an installed copy. Inspection reads 
 
 The report surfaces a dedicated Node test when its file is outside a literal Jest test directory, and points from a Make exclusion to candidate Python CI suites containing that file. Check names and test titles describe intended behavior. Conditional jobs, opaque shell blocks, reusable workflows and dynamic configuration need review to establish actual coverage. Review notes identify unreadable and malformed inputs; an inspection can return a useful partial inventory. Installation uses this inventory to select the proposed local checks.
 
+The built-in complexity producer loads unmodified pure-Python wheels for Lizard 1.26.1, pathspec 1.1.1, and Pygments 2.21.0 from `.quality/vendor/`. Each wheel includes the upstream license files and contributes to the runtime pin. [Lizard distribution](https://pypi.org/project/lizard/1.26.1/#files) · [pathspec distribution](https://pypi.org/project/pathspec/1.1.1/#files) · [Pygments distribution](https://pypi.org/project/Pygments/2.21.0/#files)
+
 The bundled `.quality/vendor/pyyaml.zip` contains unmodified pure-Python sources from PyYAML 6.0.3 (`lib/yaml/*.py`, source archive SHA-256 `d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f`). Workflow parsing uses its data-only base loader. [Distribution](https://pypi.org/project/PyYAML/6.0.3/#files) · [MIT license](.quality/vendor/PyYAML-LICENSE)
 
 ## Review a change
@@ -241,7 +282,7 @@ The report lists each changed path, the applicable checks, their results, and an
 
 If Git cannot resolve the requested base or find a common ancestor, the verifier still runs every required check. It returns exit 2 and reports the comparison as unavailable. The test results are usable for diagnosis. Changed-file and changed-line evidence require a valid base.
 
-Use `./quality verify --check-writes` to detect checks that edit tracked state. In a committed Git checkout it compares HEAD and the staged and unstaged changes in the project before and after the suite. It also catches a second edit to a file that was already dirty. A difference fails verification and leaves the files available for inspection. Untracked build artifacts and transient edits reverted during the run are outside this comparison. Run it with a single writer when attributing a change to the suite.
+Plain verification checks for writes in a committed checkout. Use `--no-check-writes` to opt out or `--check-writes` to require a usable Git snapshot. In a committed Git checkout it compares HEAD and the staged and unstaged changes in the project before and after the suite. It also catches a second edit to a file that was already dirty. A difference fails verification and leaves the files available for inspection. Untracked build artifacts and transient edits reverted during the run are outside this comparison. Run it with a single writer when attributing a change to the suite.
 
 Set `applies_to` on command and test-report checks to list literal paths relative to the policy directory. Directory entries include descendants. Each mapping records the intended scope of the check. A passing build or test command leaves line coverage **unmeasured**. Artifact checks match their artifact and import checks identify the files they actually scanned.
 
@@ -288,11 +329,16 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 | `test-report` | A command writes a fresh `junit` or `jest-json` report to `{report}`. Executed cases must meet `minimum_tests` (default 1) and include every `required_cases` entry. Failed or skipped cases invalidate the result. |
 | `junit` | The command exits zero and writes a fresh JUnit XML file to `{junit}`. It must contain at least `minimum_tests` cases (default 1), with matching declared totals and zero skips, failures, or errors. |
 | `metrics` | A project analyzer writes fresh measurements for named subjects. New violations, growth beyond a reviewed allowance, and missing reports fail the check. |
+| `evidence-review` | Lists missing project contracts. Inspect each configured producer's own result for execution evidence. |
+| `hosting-review` | Reads the host's required verification, independent approval, code-owner review and fresh approval rules. Missing or unreadable settings warn. |
+| `test-evidence-review` | Warns until the package has an executed-case report producer. |
+| `historical-replay` | The faulty revision produces its expected failure and the fixed revision produces its expected success. |
 | `review-required` | Always blocks until the owner resolves the installer’s recorded decision in policy. |
 | `coverage` | The command exits zero and writes fresh Cobertura XML to `{coverage}` with at least one executed line inside `applies_to`. With `--base`, every reported changed executable line in scope must also have run. |
 | `artifact` | `path` names a nonempty regular file. Set `sha256` to require the exact approved bytes. A checkpoint presence check alone says nothing about model accuracy. |
 | `imports` | The scanner finds files in `source` and rejects static imports into any `forbid` path. Both scanners can allow specific existing imports through a reviewed baseline. Missing paths, empty source coverage, syntax errors, and unsupported languages fail the check. |
 | `anti-pattern` | A selected native rule examines changed lines in its package. The report includes the base revision, file count, findings and analysis errors. |
+| `complexity-review` | An advisory comparison of function measurements against the Git base. New or increasing scores above the project threshold appear in the PR report. |
 | `comment-review` | Git changes beneath a configured comment prefix prompt a human review. `filenames` selects basenames under the optional `cwd`. |
 | `regression` | The focused command in the named project case runs against current files, exits zero and emits every expected success marker. |
 
@@ -347,7 +393,7 @@ When a JUnit test fails, the terminal, JSON report and PR job summary show the c
 
 The verifier includes up to five cases per check and 512 characters of the message per case. It reads the failure, error or skip message, using the element text when the message is absent. Use assertion values suitable for the PR audience. A tool that exits with an error can still supply a report. Its exit code remains a failure even if the report says every test passed.
 
-`verify --json` includes a status and duration for each check, bounded command output, and executed test counts for passing JUnit and Jest reports. Completed import scans list the language, source scope, and exact files inspected relative to the import root. The report includes Git HEAD and whether the worktree was dirty when verification started. Exit 0 means every required check passed. Exit 1 means at least one failed or could not run. Exit 2 indicates a configuration or usage error.
+`verify --json` includes a status and duration for each check, bounded command output, and executed test counts for passing JUnit and Jest reports. Completed import scans list the language, source scope, and exact files inspected relative to the import root. The report includes Git HEAD and whether the worktree was dirty when verification started. Exit 0 means the policy has no blocking failure. A default detector can still report incomplete evidence at exit 0. Exit 1 means a blocking check failed, a tracked write occurred, or PR source mappings are incomplete. Exit 2 indicates a configuration or usage error.
 
 Bootstrap and verification reports record the policy schema version, the SHA-256 of the policy bytes used and a SHA-256 fingerprint of the installed runner files in `provenance`. Command checks include their configured working directory and argument list with placeholders intact. A PR job summary includes HEAD, the dirty flag and both fingerprints. PR evidence includes the resolved merge base when available. A clean Git revision and these fingerprints identify the source, policy and runner behind a report. A dirty checkout also includes local inputs. If a bootstrap step fails, `not_run` names each later step and the step that blocked it.
 

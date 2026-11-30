@@ -98,6 +98,40 @@ class InstalledReplay(unittest.TestCase):
         self.assertEqual(self.test.read_text(), "uncommitted work\n")
         self.assertFalse((self.project / "ready").exists())
 
+    def test_default_policy_runs_live_and_historical_cases(self):
+        directory = self.project / "regressions"
+        directory.mkdir()
+        recipe = directory / "total.json"
+        recipe.write_text(json.dumps(self.case))
+        (self.project / "ready").touch()
+        original = self.test.read_bytes()
+        self.test.unlink()
+        subprocess.run([TOOL, "init", self.project], capture_output=True, check=True)
+
+        def verify(code):
+            proc = subprocess.run(
+                [self.project / "quality", "verify", "--json"],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+            return {c["kind"]: c for c in json.loads(proc.stdout)["checks"]}
+
+        self.assertEqual(verify(0)["regression"]["status"], "warning")
+        self.test.write_bytes(original)
+        reports = verify(0)
+        self.assertEqual(reports["regression"]["status"], "passed")
+        self.assertEqual(
+            reports["historical-replay"]["runs"]["bad"]["test"]["exit_code"], 1
+        )
+        recipe.write_text(json.dumps(dict(self.case, bad="missing-revision")))
+        self.assertEqual(verify(0)["historical-replay"]["status"], "warning")
+        recipe.write_text(
+            json.dumps(dict(self.case, failure_contains=["wrong witness"]))
+        )
+        self.assertEqual(verify(1)["historical-replay"]["status"], "failed")
+
     def test_requires_expected_exit_and_positive_evidence_on_both_commits(self):
         for change, side in [
             ({"failure_contains": ["different assertion"]}, "bad"),

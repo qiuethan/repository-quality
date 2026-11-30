@@ -13,8 +13,10 @@ from pathlib import Path
 
 from adoption import adoption
 from checks import inside, unique_keys
-from inspection import inspect_repo
+from defaults import add_defaults, project_definitions, review_evidence
+from inspection import Sources, inspect_repo
 from integration import integration_preview, probe_enforcement, render_integration
+from lizard_adapter import WHEELS
 from pattern_catalog import RULES, preview, render_preview
 from rule_packs import load_packs
 from thin import content_digest, runtime_store, validate_tag
@@ -27,10 +29,13 @@ V010_LAUNCHER_SHA256 = (
 FILES = (
     "quality",
     ".quality/runner.py",
+    ".quality/defaults.py",
     ".quality/replay.py",
     ".quality/checks.py",
     ".quality/jest_report.py",
     ".quality/metrics.py",
+    ".quality/complexity.py",
+    ".quality/lizard_adapter.py",
     ".quality/comment_review.py",
     ".quality/feedback.py",
     ".quality/patterns.py",
@@ -50,6 +55,7 @@ FILES = (
     ".quality/workflows.py",
     ".quality/vendor/pyyaml.zip",
     ".quality/vendor/PyYAML-LICENSE",
+    *(f".quality/vendor/{name}" for name in WHEELS),
 )
 
 
@@ -178,20 +184,77 @@ def update_policy(path, original, selected):
         os.replace(temp, path)
 
 
-def workflow_plan(target, inventory):
+def managed_workflow(target, inventory):
+    # Reuse unambiguous tool versions from the project's PR workflows.
+    sources = Sources(target)
+    choices = {}
+    for workflow in inventory["workflows"]:
+        if (
+            workflow["source"] == WORKFLOW_PATH
+            or "pull_request" not in workflow["events"]
+        ):
+            continue
+        for job in workflow["jobs"]:
+            for step in job["steps"]:
+                if "tool_setup" in step:
+                    ref, settings = step["action"], step["tool_setup"]
+                    family = ref.split("@")[0]
+                    choices.setdefault(family, set()).add(
+                        (ref, tuple(sorted(settings.items())))
+                    )
+    steps, notes = [], []
+    for family, variants in sorted(choices.items()):
+        if len(variants) != 1:
+            notes.append(
+                f"Multiple {family} declarations. Supply the intended version for the verifier job."
+            )
+            continue
+        ref, settings = next(iter(variants))
+        if any(
+            key.endswith("-file") and not sources.path(Path(value))
+            for key, value in settings
+        ):
+            notes.append(
+                f"Check the version file for {family} before running the verifier job."
+            )
+            continue
+        steps.append(f"      - uses: {ref}")
+        if settings:
+            steps.append("        with:")
+            steps.extend(
+                f"          {key}: {json.dumps(value)}" for key, value in settings
+            )
+    marker = "      - run: ./quality bootstrap"
+    return WORKFLOW.replace(marker, "\n".join([*steps, marker])), notes
+
+
+def workflow_plan(target, inventory, workflow, alongside=False):
     path = managed_path(target, WORKFLOW_PATH)
     if path.exists():
-        if path.read_bytes() == WORKFLOW.encode():
+        if path.read_bytes() in {workflow.encode(), WORKFLOW.encode()}:
             return "installed", "Repository verification workflow already installed"
         return (
             "preserve",
             f"Preserve project-owned {WORKFLOW_PATH}; review verifier integration",
         )
     workflows = inventory["workflows"]
-    if any({"pull_request", "merge_group"} & set(w["events"]) for w in workflows):
+    pr_jobs = [
+        job
+        for w in workflows
+        if {"pull_request", "merge_group"} & set(w["events"])
+        for job in w["jobs"]
+    ]
+    if pr_jobs and (
+        not alongside
+        or any(
+            job["name"] == "Repository verification"
+            or any(step.get("verifier") for step in job["steps"])
+            for job in pr_jobs
+        )
+    ):
         return (
             "preserve",
-            "Preserve existing PR workflows; the generated policy runs locally",
+            "Preserve the project's PR workflow and review its verifier integration.",
         )
     known = {target / w["source"] for w in workflows}
     if any(
@@ -300,12 +363,14 @@ def runtime_files(origin, pin, target, thin, release):
         release_file = managed_path(target, ".quality-release")
         if release_file.is_file():
             release = release_file.read_text(encoding="ascii").strip()
+    if target != origin or thin or (target / ".quality-version").exists():
+        contents[".quality-version"] = (pin + "\n").encode()
     if release is not None:
         contents[".quality-release"] = (validate_tag(release) + "\n").encode()
     return contents, thin, release
 
 
-def selected_additions(target, manifest, candidates, options, validate):
+def selected_additions(target, manifest, candidates, options, validate, definitions):
     by_id = {row["id"]: row for row in candidates if row["id"]}
     selected = list(options.enable_check)
     for intent in dict.fromkeys(options.enable_intent):
@@ -336,25 +401,24 @@ def selected_additions(target, manifest, candidates, options, validate):
             additions.append(row["edit"]["value"])
     by_check_id = {c["id"]: c for c in [*manifest["checks"], *additions]}
     for path in options.add_check:
-        check = json.loads(
-            path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys
+        definitions.append(
+            json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
         )
+    for check in definitions:
         validate(
             json.dumps({"version": 1, "checks": [check]}), target, allow_empty=True
         )
         name = check["id"]
         if name in by_check_id:
             if by_check_id[name] != check:
-                raise ValueError(
-                    f"{path}: check {name!r} already has a different definition"
-                )
+                raise ValueError(f"check {name!r} already has a different definition")
         else:
             additions.append(check)
             by_check_id[name] = check
     return additions
 
 
-def ci_plan(target, inventory, manifest, thin, probe):
+def ci_plan(target, inventory, manifest, thin, probe, workflow):
     if thin:
         ci_action = "preserve"
         reason = "Provision the pinned runtime in CI before integrating the verifier."
@@ -365,8 +429,17 @@ def ci_plan(target, inventory, manifest, thin, probe):
             reason=reason,
         )
     else:
-        ci_action, reason = workflow_plan(target, inventory)
+        alongside = any(c["kind"] == "evidence-review" for c in manifest["checks"])
+        ci_action, reason = workflow_plan(target, inventory, workflow, alongside)
         integration = integration_preview(inventory, manifest, ci_action)
+        if alongside and ci_action == "create" and inventory["workflows"]:
+            alternative = integration_preview(inventory, manifest, "preserve")
+            if alternative.get("edit"):
+                integration["alternative"] = alternative["edit"]
+                integration["reason"] += (
+                    " The alternative edit can consolidate this job with native CI."
+                )
+
     if probe is not None:
         evidence = probe_enforcement(target, probe)
         integration["enforcement_evidence"] = evidence
@@ -437,7 +510,7 @@ def plan_install(origin, pin, target, options, validate):
     inventory = inspect_repo(target)
     proposed, decisions = adoption(target, inventory)
     contents, thin, release = runtime_files(
-        origin, pin, target, options.thin or bool(options.pin), options.release
+        origin, pin, target, options.thin, options.release
     )
     config = managed_path(target, "quality.json")
     if options.config:
@@ -456,7 +529,14 @@ def plan_install(origin, pin, target, options, validate):
     notes = list(inventory["review"])
     pack_rules = load_packs(target, options.rule_pack, RULES)
     candidates = preview(target, inventory["manifests"], manifest, notes, pack_rules)
-    additions = selected_additions(target, manifest, candidates, options, validate)
+    defaults = policy_source == "discovered" or options.refresh_defaults
+    managed = any(c["kind"] == "evidence-review" for c in manifest["checks"])
+    definitions = project_definitions(target) if defaults or managed else []
+    additions = selected_additions(
+        target, manifest, candidates, options, validate, definitions
+    )
+    if defaults:
+        add_defaults(manifest, candidates, additions)
     updated = None
     if additions:
         manifest["checks"].extend(additions)
@@ -476,11 +556,13 @@ def plan_install(origin, pin, target, options, validate):
             if item["decision"] in {"required", "bootstrap"}:
                 item["decision"] = "candidate"
                 item["reason"] += "; effective policy is " + policy_source
+    workflow, runtime_notes = managed_workflow(target, inventory)
     ci_action, reason, integration = ci_plan(
-        target, inventory, manifest, thin, options.enforcement_probe
+        target, inventory, manifest, thin, options.enforcement_probe, workflow
     )
     if ci_action == "create":
-        contents[WORKFLOW_PATH] = WORKFLOW.encode()
+        contents[WORKFLOW_PATH] = workflow.encode()
+        notes.extend(runtime_notes)
     create, appends, files = file_edits(target, contents, updated)
     report = {
         "version": 1,
@@ -503,6 +585,9 @@ def plan_install(origin, pin, target, options, validate):
         "review": notes,
         "anti_patterns": candidates,
     }
+    if any(c["kind"] == "evidence-review" for c in manifest["checks"]):
+        report["evidence_setup"] = review_evidence(manifest["checks"])
+        report["review"].extend(report["evidence_setup"]["missing"].values())
     if not any(c["kind"] == "metrics" for c in manifest["checks"]):
         report["review"].append(
             "No function metrics check configured. For initial discovery, provide checks/measure-functions. For an existing policy, install a metrics check with --add-check."
@@ -510,11 +595,12 @@ def plan_install(origin, pin, target, options, validate):
     if release is not None:
         report["runtime"]["release"] = release
     if ci_action == "preserve" and any(
-        c["kind"] in {"anti-pattern", "comment-review"} for c in manifest["checks"]
+        c["kind"] in {"anti-pattern", "comment-review", "complexity-review"}
+        for c in manifest["checks"]
     ):
         report["review"].append(
-            "For changed-line rules in existing PR jobs, fetch the target history and pass the target "
-            "revision to ./quality verify --base. A clean CI checkout compared to HEAD has no local edits."
+            "For changed-line rules in existing PR jobs, fetch the target history and set QUALITY_DIFF_BASE "
+            "to the target revision. Use ./quality verify --base REV to also enforce changed-source mappings."
         )
     for check in manifest["checks"]:
         if check["kind"] in {
