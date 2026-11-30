@@ -1,0 +1,9 @@
+# Changes to verification and its evidence need a maintainer's review.
+/.github/                 @qiuethan
+/.quality/                @qiuethan
+/quality                  @qiuethan
+/quality.json             @qiuethan
+/AGENTS.md                @qiuethan
+/scripts/                 @qiuethan
+/tests/                   @qiuethan
+/benchmarks/              @qiuethan
