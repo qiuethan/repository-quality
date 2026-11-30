@@ -1,0 +1,7 @@
+{
+  "id": "collector-persisted-count",
+  "kind": "stdout",
+  "argv": ["{python}", "quality-pilot/observe.py"],
+  "expected": "1\n",
+  "applies_to": ["collect.py", "store.py", "quality-pilot"]
+}

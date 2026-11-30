@@ -482,7 +482,9 @@ def install(
             "revision to ./quality verify --base. A clean CI checkout compared to HEAD has no local edits."
         )
     for check in manifest["checks"]:
-        if check["kind"] in {"command", "junit"} and not check.get("applies_to"):
+        if check["kind"] in {"command", "junit", "stdout"} and not check.get(
+            "applies_to"
+        ):
             report["review"].append(
                 f"Review source paths for {check['id']} before enabling PR verification (--base)."
             )

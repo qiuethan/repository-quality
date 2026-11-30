@@ -39,13 +39,13 @@ def stop(process):
     process.wait()
 
 
-def execute(argv, cwd, timeout, *, env=None, markers=()):
+def execute(argv, cwd, timeout, *, env=None, markers=(), stdout_file=None):
     with tempfile.TemporaryFile() as log:
         with subprocess.Popen(
             argv,
             cwd=cwd,
-            stdout=log,
-            stderr=subprocess.STDOUT,
+            stdout=log if stdout_file is None else stdout_file,
+            stderr=subprocess.STDOUT if stdout_file is None else log,
             stdin=subprocess.DEVNULL,
             start_new_session=os.name == "posix",
             env=env,
@@ -231,6 +231,42 @@ def command(check, root, changed=None, *, env=None):
                 result.update(coverage_report(report, source, root, changed or {}))
             except (OSError, ET.ParseError, ValueError) as exc:
                 result.update(status="failed", detail=f"Coverage report: {exc}")
+        return result
+
+
+def stdout_check(check, root):
+    cwd = inside(root, check.get("cwd", "."))
+    argv = [sys.executable if arg == "{python}" else arg for arg in check["argv"]]
+    expected = check["expected"].encode("utf-8")
+
+    def preview(data):
+        text = data[:256].decode("utf-8", errors="backslashreplace")
+        return repr(text) + ("…" if len(data) > 256 else "")
+
+    with tempfile.TemporaryFile() as stdout:
+        result = execute(argv, cwd, check.get("timeout", 300), stdout_file=stdout)
+        if result["status"] != "passed":
+            return result
+        size = stdout.seek(0, os.SEEK_END)
+        stdout.seek(0)
+        actual = stdout.read(len(expected) + 1)
+        if actual == expected and size == len(expected):
+            result["detail"] = f"stdout matched {preview(expected)} ({size} bytes)"
+            return result
+        stdout.seek(0)
+        observation = (
+            f"observed {preview(stdout.read(257))} ({size} bytes)"
+            if size
+            else "missing stdout"
+        )
+        detail = f"expected {preview(expected)} ({len(expected)} bytes), {observation}"
+        if size and min(len(expected), size) >= 256:
+            offset = next(
+                (i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
+                min(size, len(expected)),
+            )
+            detail += f"; first difference at byte {offset + 1}"
+        result.update(status="failed", detail=detail)
         return result
 
 
