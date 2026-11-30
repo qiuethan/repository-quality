@@ -152,6 +152,98 @@ class InstalledPolicy(unittest.TestCase):
                 )
                 self.assertEqual(config.read_bytes(), saved)
 
+    def test_installed_journey_uses_isolated_state_and_always_attempts_cleanup(self):
+        fixture = """#!/bin/sh
+set -eu
+printf '%s\\n' "$QUALITY_FIXTURE_DIR" >> "$1.log"
+case "$1" in
+  prepare) mkdir "$QUALITY_FIXTURE_DIR/store"; test ! -f fail-prepare ;;
+  ready) test -d "$QUALITY_FIXTURE_DIR/store" && test ! -f fail-ready ;;
+  cleanup) test ! -f fail-cleanup ;;
+esac
+"""
+        app = """#!/bin/sh
+set -eu
+case "$1" in
+  save) echo "$2" > "$QUALITY_FIXTURE_DIR/store/note" ;;
+  open) if test -f broken; then echo stale; else cat "$QUALITY_FIXTURE_DIR/store/note"; fi ;;
+esac
+"""
+        shell = """#!/bin/sh
+set -eu
+./note save example
+error=''
+if test "$(./note open)" != example; then error='<failure/>'; fi
+if test ! -f no-evidence; then
+  printf '<testsuite><testcase classname="notes" name="saved note survives reopening">%s</testcase></testsuite>' "$error" > "$1"
+fi
+"""
+        python = """#!/usr/bin/env python3
+from pathlib import Path
+from xml.etree import ElementTree as ET
+import subprocess, sys
+subprocess.run(["./note", "save", "example"], check=True)
+saved = subprocess.check_output(["./note", "open"], text=True).strip()
+suite = ET.Element("testsuite")
+case = ET.SubElement(suite, "testcase", classname="notes", name="saved note survives reopening")
+if saved != "example":
+    ET.SubElement(case, "failure")
+if not Path("no-evidence").exists():
+    ET.ElementTree(suite).write(sys.argv[1])
+"""
+        for producer in (shell, python):
+            with (
+                self.subTest(producer=producer.splitlines()[0]),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                repo = Path(tmp)
+                (repo / "checks").mkdir()
+                for name, script in (
+                    ("note", app),
+                    ("checks/fixture", fixture),
+                    ("checks/journey", producer),
+                ):
+                    path = repo / name
+                    path.write_text(script)
+                    path.chmod(0o755)
+                self.cli(
+                    repo,
+                    "init",
+                    repo,
+                    "--add-check",
+                    ROOT / "examples/e2e-journey.json",
+                )
+                previous = set()
+                cases = (
+                    ((), 0, "test case(s) passed"),
+                    (("broken",), 1, "saved note survives reopening"),
+                    (("no-evidence",), 1, "missing or invalid JUnit report"),
+                    (("fail-prepare",), 1, "Fixture prepare"),
+                    (("fail-ready",), 1, "Fixture ready"),
+                    (("fail-cleanup",), 1, "fixture cleanup"),
+                    (("broken", "fail-cleanup"), 1, "saved note survives reopening"),
+                )
+                for flags, code, detail in cases:
+                    with self.subTest(flags=flags):
+                        for flag in flags:
+                            (repo / flag).touch()
+                        result = self.cli(repo, "verify", code=code)["checks"][0]
+                        self.assertIn(detail, result["detail"])
+                        stages = result["fixture"]
+                        self.assertEqual("ready" in stages, "fail-prepare" not in flags)
+                        self.assertEqual(
+                            stages["cleanup"]["status"],
+                            "failed" if "fail-cleanup" in flags else "passed",
+                        )
+                        prepared = (repo / "prepare.log").read_text().splitlines()[-1]
+                        cleaned = (repo / "cleanup.log").read_text().splitlines()[-1]
+                        self.assertEqual(prepared, cleaned)
+                        self.assertNotIn(cleaned, previous)
+                        self.assertFalse(Path(cleaned).exists())
+                        previous.add(cleaned)
+                        for flag in flags:
+                            (repo / flag).unlink()
+
     def test_required_case_identity_and_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
