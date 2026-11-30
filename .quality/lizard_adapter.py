@@ -1,10 +1,16 @@
-"""Optional Lizard producer for the project-owned complexity report protocol."""
+"""Bundled Lizard producer for the project-owned complexity report protocol."""
 
 import io
 import json
 import sys
 from contextlib import redirect_stderr
 from pathlib import Path
+
+WHEELS = (
+    "lizard-1.26.1-py2.py3-none-any.whl",
+    "pathspec-1.1.1-py3-none-any.whl",
+    "pygments-2.21.0-py3-none-any.whl",
+)
 
 DEFAULT_FILENAMES = [
     "*.py",
@@ -25,12 +31,10 @@ DEFAULT_FILENAMES = [
 
 
 def main(manifest, report):
-    try:
-        import lizard
-    except ImportError as exc:
-        raise SystemExit(
-            "Install lizard==1.26.1 in the analyzer environment, or configure a project producer."
-        ) from exc
+    vendor = Path(__file__).with_name("vendor")
+    sys.path[:0] = [str(vendor / filename) for filename in WHEELS]
+    import lizard
+
     measurements = {}
     for name, source in json.loads(Path(manifest).read_text()).items():
         text = Path(source).read_text(encoding="utf-8-sig")

@@ -192,7 +192,9 @@ jobs:
         self.put(".github/workflows/rust.yml", workflow)
         plan = self.plan("--dry-run")
         checks = plan["policy"]["checks"]
-        self.assertEqual(checks, [])
+        self.assertEqual(
+            [(c["id"], c["mode"]) for c in checks], [("complexity-growth", "review")]
+        )
         cargo = next(
             d
             for d in plan["discovery"]
@@ -211,7 +213,7 @@ jobs:
         ):
             with self.subTest(review=review):
                 self.put(".github/workflows/rust.yml", review)
-                self.assertEqual(self.plan("--dry-run")["policy"]["checks"], [])
+                self.assertEqual(self.plan("--dry-run")["policy"]["checks"], checks)
 
     def test_ci_preview_reuses_the_ordered_steps_and_propagates_the_gate_exit(self):
         self.put("expected", "42\n")

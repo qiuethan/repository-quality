@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "tests/typescript/node_modules/.complexity-fixture"
 
 
 class ComplexityReview(unittest.TestCase):
@@ -27,27 +26,30 @@ class ComplexityReview(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.repo, text=True).strip()
 
-    def cli(self, *args, code=0):
+    def cli(self, *args, code=0, **env):
         binary = ROOT / "quality" if args[0] == "init" else self.repo / "quality"
         result = subprocess.run(
             [sys.executable, binary, *args, "--json"],
             cwd=self.repo,
             text=True,
             capture_output=True,
-            env=dict(os.environ, PYTHONPATH=str(LIB)),
+            env={**os.environ, "PYTHONNOUSERSITE": "1", "PYTHONPATH": "", **env},
         )
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
     def install(self):
-        return self.cli("init", ".", "--enable-intent", "complexity-growth")
+        return self.cli("init", ".")
 
     def check(self):
         return self.cli("check", "complexity-growth")["checks"][0]
 
     def test_install_and_native_growth(self):
         plan = self.install()
-        self.assertEqual(plan["policy"]["checks"][0]["mode"], "review")
+        checks = plan["policy"]["checks"]
+        self.assertEqual(
+            [(c["kind"], c["mode"]) for c in checks], [("complexity-review", "review")]
+        )
         config = self.repo / "quality.json"
         policy = json.loads(config.read_text())
         review = next(c for c in policy["checks"] if c["id"] == "complexity-growth")
@@ -92,6 +94,80 @@ class ComplexityReview(unittest.TestCase):
         (self.repo / "renamed.py").write_text(original)
         self.assertEqual(self.check()["findings"], [])
 
+    def test_default_respects_owner_removal_explicit_config_and_applicability(self):
+        source = self.repo / "unit.py"
+        source.rename(self.repo / "manual.txt")
+        self.assertEqual(self.cli("init", ".", "--dry-run")["policy"]["checks"], [])
+        (self.repo / "manual.txt").rename(source)
+        cfg = {
+            "version": 1,
+            "checks": [{"id": "source", "kind": "artifact", "path": "unit.py"}],
+        }
+        explicit = self.repo / "chosen.json"
+        raw = json.dumps(cfg, indent=3)
+        explicit.write_text(raw)
+        self.assertEqual(
+            self.cli("init", ".", "--config", str(explicit))["policy"], cfg
+        )
+        policy = self.repo / "quality.json"
+        self.assertEqual(policy.read_text(), raw)
+        self.assertEqual(self.install()["files"], [])
+        selected = self.cli("init", ".", "--enable-intent", "complexity-growth")
+        self.assertEqual(len(selected["policy"]["checks"]), 2)
+        policy.write_text(raw)
+        self.assertEqual(self.install()["files"], [])
+        self.assertEqual(policy.read_text(), raw)
+
+    def test_existing_ci_can_run_default_warning_on_a_committed_change(self):
+        self.repo.joinpath("Makefile").write_text("check:\n\tgit --version\n")
+        workflow = self.repo / ".github/workflows/test.yml"
+        workflow.parent.mkdir(parents=True)
+        original = (
+            "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - uses: actions/checkout@v4\n        with: {fetch-depth: 0}\n"
+            "      - run: make check\n"
+        )
+        workflow.write_text(original)
+        preview = self.cli("init", ".", "--dry-run")
+        plan = self.install()
+        self.assertEqual(preview, plan)
+        self.assertEqual(workflow.read_text(), original)
+        integration = plan["ci"]["integration"]
+        self.assertEqual(integration["status"], "proposed")
+        step = integration["edit"]["step"]
+        self.assertEqual(step["run"], "./quality verify")
+        self.assertIn("QUALITY_DIFF_BASE", step["env"])
+        base = self.git("rev-parse", "HEAD")
+        self.repo.joinpath("unit.py").write_text(
+            "def select(x):\n"
+            + "".join(f"    if x == {i}: return {i}\n" for i in range(11))
+        )
+        self.git("add", ".")
+        self.git("commit", "-qm", "new branches")
+        report = self.cli("verify", QUALITY_DIFF_BASE=base)
+        self.assertEqual(report["status"], "passed")
+        reviewed = next(c for c in report["checks"] if c["kind"] == "complexity-review")
+        self.assertEqual(
+            [(f["before"], f["after"]) for f in reviewed["findings"]], [(1, 12)]
+        )
+        self.assertNotIn("changes", report)
+        self.assertEqual(self.check()["findings"], [])
+        explicit = self.cli(
+            "check", "complexity-growth", "--base", "HEAD", QUALITY_DIFF_BASE=base
+        )
+        self.assertEqual(explicit["checks"][0]["findings"], [])
+        workflow.write_text(
+            original.replace(
+                "run: make check",
+                "run: ./quality verify\n        env:\n          QUALITY_DIFF_BASE: "
+                + step["env"]["QUALITY_DIFF_BASE"],
+            )
+        )
+        self.assertEqual(
+            self.cli("init", ".", "--dry-run")["ci"]["integration"]["status"],
+            "declared",
+        )
+
     def test_custom_analyzer_and_incomplete_evidence_stay_advisory(self):
         # This project uses a Node producer and an application-specific file type.
         rules = self.repo / "routing.flow"
@@ -123,7 +199,12 @@ fs.writeFileSync(report, JSON.stringify(rows));
         required.write_text(
             json.dumps({"id": "source", "kind": "artifact", "path": "routing.flow"})
         )
-        self.cli("init", ".", "--add-check", str(rule), "--add-check", str(required))
+        plan = self.cli(
+            "init", ".", "--add-check", str(rule), "--add-check", str(required)
+        )
+        self.assertEqual(
+            [c["id"] for c in plan["policy"]["checks"]], ["flow", "source"]
+        )
         rules.write_text("route\nwhen local\n")
         self.assertEqual(self.cli("verify")["checks"][0]["status"], "passed")
         rules.write_text("route\nwhen local\nwhen remote\n")

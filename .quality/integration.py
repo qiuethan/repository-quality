@@ -8,7 +8,7 @@ from pathlib import Path
 
 from adoption import native_argv
 from checks import unique_keys
-
+from workflows import DIFF_BASE_ENV
 
 ENFORCEMENT_RULES = (
     "verification",
@@ -154,7 +154,8 @@ def job_candidate(workflow, job, checks):
 
 def integration_preview(inventory, policy, workflow_action):
     result = {"status": "review", "hosted_enforcement": "unverified", "candidates": []}
-    if not policy["checks"]:
+    required = [c for c in policy["checks"] if c.get("mode") != "review"]
+    if not required:
         result["reason"] = "Choose the required policy checks first."
         return result
     if workflow_action in {"create", "installed"}:
@@ -166,7 +167,7 @@ def integration_preview(inventory, policy, workflow_action):
     workflows = [w for w in inventory["workflows"] if "pull_request" in w["events"]]
     for workflow in workflows:
         for job in workflow["jobs"]:
-            candidate = job_candidate(workflow, job, policy["checks"])
+            candidate = job_candidate(workflow, job, required)
             if candidate:
                 result["candidates"].append(candidate)
     launchers = [c for c in result["candidates"] if c["references_verifier"]]
@@ -199,6 +200,11 @@ def integration_preview(inventory, policy, workflow_action):
                 "run": "./quality verify",
             },
         }
+        if len(required) < len(policy["checks"]):
+            result["edit"]["step"]["env"] = DIFF_BASE_ENV.copy()
+            result["reason"] += (
+                " Fetch the target history (checkout fetch-depth: 0) so advisory checks can compare revisions."
+            )
     elif eligible:
         result["reason"] = "Multiple PR jobs match. Choose the intended status check."
     else:
@@ -251,6 +257,9 @@ def render_integration(plan):
         lines.extend(
             f"      {k}: {step[k]}" for k in ("working-directory", "shell", "run")
         )
+        if "env" in step:
+            lines.append("      env:")
+            lines.extend(f"        {k}: {v}" for k, v in step["env"].items())
         lines.append(
             "  Replay this step on a known regression and its fix before enabling it."
         )

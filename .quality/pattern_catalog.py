@@ -255,7 +255,7 @@ def complexity_candidate(root, checks, used):
         "threshold": 10,
         "filenames": DEFAULT_FILENAMES,
         "exclude": [".quality"],
-        "argv": ["{python}", "-B", "{lizard}", "{inputs}", "{report}"],
+        "argv": ["{python}", "-I", "-B", "{lizard}", "{inputs}", "{report}"],
     }
     return {
         "id": check["id"],
@@ -270,7 +270,7 @@ def complexity_candidate(root, checks, used):
             "status": "unverified",
             "detail": "Compare changed functions with their Git base.",
         },
-        "prerequisites": ["Install lizard==1.26.1 in the analyzer environment."]
+        "prerequisites": []
         if "{lizard}" in check["argv"]
         else ["Project complexity report producer"],
         "accepted": "An existing complex function improves or retains its score.",
@@ -384,7 +384,7 @@ def preview(root, manifests, policy, notes, pack_rules):
 
 
 def render_preview(rows):
-    lines = ["Anti-pattern checks (opt in through quality.json):"] if rows else []
+    lines = ["Rule catalog and policy selections:"] if rows else []
     for row in rows:
         lines.extend(
             [
@@ -392,7 +392,7 @@ def render_preview(rows):
                 f"    Accept: {row['accepted']} | Flag: {row['rejected']}",
             ]
         )
-        if "intent" in row:
+        if "intent" in row and row["edit"]:
             lines.append(
                 f"    --enable-intent {row['intent']} covers {row['file_scope']} in {row['cwd']}"
             )

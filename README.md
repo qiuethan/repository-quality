@@ -66,6 +66,28 @@ Selection starts with a root `make check` when the inspected recipes qualify. Ot
 
 An empty policy fails verification. Supply an explicit policy with `--config path/to/quality.json` to install your own selection. An existing policy takes precedence over inferred candidates.
 
+### Feature defaults
+
+This table describes a fresh `quality init` with a discovered policy. An existing `quality.json` or an explicit `--config` supplies the owner's policy. `./quality checks` lists the actual checks and their roles in any installed repository.
+
+| Feature | When it is active |
+| --- | --- |
+| Repository and CI inspection | **Default during install.** Reads package manifests, Make targets, native commands, workflow triggers, setup, and exclusions. `inspect` and `init --dry-run` are also available independently. Discovery alone does not execute project commands. |
+| Shared entry point and instructions | **Default.** Writes the vendored launcher/runtime and project policy, adds the verification command to `AGENTS.md` and to an existing root Markdown README. |
+| Function complexity growth | **Default warning when supported source is present.** A new function over 10 or an existing function growing above 10 is reported to the reviewer. A custom complexity producer selected at installation takes precedence. |
+| Native required checks | **Automatic when recognized.** A qualifying root `make check` takes precedence over component suites. Otherwise supported package lint, typecheck, build, or pytest commands can be adopted. CI-only steps keep their own setup. Unrecognized test or typecheck commands can create a blocking owner decision. |
+| Evidence that tests ran | **Automatic for recognized test commands.** Directly adopted pytest and supported npm test scripts require fresh JUnit or Jest evidence. Plain commands and Make aggregates use their exit status. Minimums above one, named required cases, and service/browser fixtures are owner-selected. |
+| Function length and parameter limits | **Automatic if the project supplies `checks/measure-functions`.** The initial limits are 120 lines and 8 parameters. Other producers, limits and legacy allowances are explicit policy. |
+| Running and reporting checks | **Default with `verify`.** Runs all selected checks independently, shows statuses, diagnostics and supported focused-rerun hints, and records revision and policy provenance in JSON. Run `check ID` for one responsibility. Run `bootstrap` to execute the discovered setup commands. |
+| GitHub Actions | **Conditional default for vendored installs.** Creates the verification workflow when appropriate. Existing PR/merge-group or unreadable workflows are preserved, and integration is previewed. The managed workflow calls bootstrap and verifies PRs and merge groups against the event base. Applying an edit to existing CI is an owner decision. |
+| Changed-source mappings and policy/test weakening | **Automatic in PR mode** (`verify --base REV`, enabled by managed PR CI). Unmapped changed source fails. Removed or weakened checks and selected removed/skipped tests are surfaced for review. A local bare `verify` runs the full policy and uses working-tree changes for diff-based checks. |
+| Other anti-patterns and stale comments | **Opt-in.** Conflict markers, focused tests, hidden failures, broad suppressions, floating promises and adjacent-comment review must be selected. Built-in and project-local rule packs are previewed automatically. External packs use `--rule-pack`. |
+| Coverage, architecture, and evidence rules | **Opt-in policy.** Changed-line Cobertura coverage, forbidden imports and baselines, stdout expectations, artifacts and digests, one-check-per-suite registration, and project-specific commands. |
+| End-to-end tests and regressions | **Opt-in.** Configure a journey and its evidence or select a live regression assertion. Historical faulty/fixed replay runs only when invoked. Project-specific formal, ML and database checks can use the same command or evidence interfaces. |
+| Read-only verification, enforcement and distribution | **Opt-in.** Use `--check-writes` for tracked writes, `--enforcement-probe` to inspect hosted rules, or `--thin` / `--release` for a shared or downloadable pinned runtime. Required status checks, CODEOWNERS approval and branch protection are configured on the host. |
+
+The verifier's own policy additionally enables conflict-marker blocking, comment warnings, independent suite registration, function and import limits, and an offline parser digest. Those are choices for this codebase. [Verifier policy](quality.json)
+
 ### Install a project-owned check
 
 `--add-check` accepts a JSON file containing one check and adds it to a new or existing policy. Repeat the option to install several checks. Reapplying an identical definition is safe. A different definition with the same ID stops installation so the owner can review it.
@@ -188,16 +210,11 @@ For a recurring project-specific defect, keep a [replay case](#replay-historical
 
 ### Warn when function complexity grows
 
-From the toolkit checkout, preview and install the warning alongside your project's required checks.
+Plain `./quality init /path/to/project` includes this advisory in a newly generated policy when a supported source filename is found. The runtime carries the pinned Lizard analyzer and its dependencies, so the default works offline after installation in both vendored and thin mode. Review the selected `filenames`, the literal `exclude` paths relative to `cwd`, and the starting `threshold` of 10. The default selection excludes the installed runtime in `.quality`. [Lizard's measurements](https://github.com/terryyin/lizard#readme)
 
-```sh
-./quality init /path/to/project --dry-run --enable-intent complexity-growth
-./quality init /path/to/project --enable-intent complexity-growth
-```
+For an existing policy that lacks the warning, use the matching installer with `./quality init /path/to/project --enable-intent complexity-growth`. To disable it, remove the `complexity-review` entry from `quality.json`. Repeating plain init respects that choice.
 
-The installer proposes the optional Lizard producer when it sees a supported source filename. Add `lizard==1.26.1` to the Python environment used by the launcher in development and CI, or supply your own producer. The installer only writes policy and runtime files. Review the selected `filenames`, the literal `exclude` paths relative to `cwd`, and the starting `threshold` of 10. The default selection excludes the installed toolkit in `.quality`. [Lizard's measurement and language support](https://github.com/terryyin/lizard#readme)
-
-Run `./quality check complexity-growth --base origin/main` from the target checkout to include committed branch changes. `./quality verify --base origin/main` includes the same warnings in the PR report. Without an explicit base, changes are measured against `HEAD`. The same analyzer processes the base and working-tree sources. A new function over the threshold, or an existing one that increases above it, gets a warning with its location and both scores. A score at the threshold, an unchanged high score and a decrease stay quiet. Git-detected file renames retain the prior measurements in scope. Function renames and moves between files can appear as new functions.
+Run `./quality check complexity-growth --base origin/main` from the target checkout to include committed branch changes. `./quality verify --base origin/main` includes the same warnings in the PR report. With no explicit base, diff-based checks use `QUALITY_DIFF_BASE` if set, otherwise `HEAD`. An existing CI step can set this environment variable to the target commit and fetch its history to compare committed changes. Full PR mapping and reporting still require `--base`. The same analyzer processes the base and working-tree sources. A new function over the threshold, or an existing one that increases above it, gets a warning with its location and both scores. A score at the threshold, an unchanged high score and a decrease stay quiet. Git-detected file renames retain the prior measurements in scope. Function renames and moves between files can appear as new functions.
 
 The owner decides whether the additional decisions belong together. During rollout, mark findings in the PR review as useful, justified, or misleading. Capture missed examples as well. An incomplete measurement produces an advisory warning. Required checks and PR source mappings still determine whether verification passes. [Historical pilot results](docs/pilots/complexity-review.md)
 
@@ -253,6 +270,8 @@ On disposable website checkouts the proposed step failed on a real regression an
 Run either command from the toolkit or from an installed copy. Inspection reads nested package manifests, Cargo manifests, literal Make targets and GitHub Actions declarations. It reports their working directories, setup, explicit exclusions, and direct CI references. The JSON includes ordered job steps, runtime declarations, service dependencies, environment variable names, Git HEAD when available, and hashes of inspected source text. All execution evidence is marked `unverified`. Use `verify` to execute a repository's approved policy.
 
 The report surfaces a dedicated Node test when its file is outside a literal Jest test directory, and points from a Make exclusion to candidate Python CI suites containing that file. Check names and test titles describe intended behavior. Conditional jobs, opaque shell blocks, reusable workflows and dynamic configuration need review to establish actual coverage. Review notes identify unreadable and malformed inputs; an inspection can return a useful partial inventory. Installation uses this inventory to select the proposed local checks.
+
+The built-in complexity producer loads unmodified pure-Python wheels for Lizard 1.26.1, pathspec 1.1.1, and Pygments 2.21.0 from `.quality/vendor/`. Each wheel includes the upstream license files and contributes to the runtime pin. [Lizard distribution](https://pypi.org/project/lizard/1.26.1/#files) · [pathspec distribution](https://pypi.org/project/pathspec/1.1.1/#files) · [Pygments distribution](https://pypi.org/project/Pygments/2.21.0/#files)
 
 The bundled `.quality/vendor/pyyaml.zip` contains unmodified pure-Python sources from PyYAML 6.0.3 (`lib/yaml/*.py`, source archive SHA-256 `d76623373421df22fb4cf8817020cbb7ef15c725b9d5e45f17e189bfc384190f`). Workflow parsing uses its data-only base loader. [Distribution](https://pypi.org/project/PyYAML/6.0.3/#files) · [MIT license](.quality/vendor/PyYAML-LICENSE)
 

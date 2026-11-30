@@ -415,12 +415,12 @@ def read_comparison(root, base, policy, selected):
     )
     if base is None and not needs_diff:
         return comparison
+    revision = (
+        base if base is not None else os.environ.get("QUALITY_DIFF_BASE") or "HEAD"
+    )
     try:
         comparison.changes, comparison.coverage_ranges = compare(
-            root,
-            base if base is not None else "HEAD",
-            policy,
-            pr_report=base is not None,
+            root, revision, policy, pr_report=base is not None
         )
         if needs_diff and any(f["status"] == "D" for f in comparison.changes["files"]):
             comparison.renames = renamed_paths(root, comparison.changes["base"])

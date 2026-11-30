@@ -15,7 +15,8 @@ from adoption import adoption
 from checks import inside, unique_keys
 from inspection import inspect_repo
 from integration import integration_preview, probe_enforcement, render_integration
-from pattern_catalog import RULES, preview, render_preview
+from lizard_adapter import WHEELS
+from pattern_catalog import RULES, preview, render_preview, unique_id
 from rule_packs import load_packs
 from thin import content_digest, runtime_store, validate_tag
 
@@ -52,6 +53,7 @@ FILES = (
     ".quality/workflows.py",
     ".quality/vendor/pyyaml.zip",
     ".quality/vendor/PyYAML-LICENSE",
+    *(f".quality/vendor/{name}" for name in WHEELS),
 )
 
 
@@ -356,6 +358,18 @@ def selected_additions(target, manifest, candidates, options, validate):
     return additions
 
 
+def add_default_complexity(manifest, candidates, additions):
+    checks = [*manifest["checks"], *additions]
+    if any(c["kind"] == "complexity-review" for c in checks):
+        return
+    for row in candidates:
+        if row.get("provider") == "complexity-report" and row["edit"]:
+            check = row["edit"]["value"]
+            used = {c["id"] for c in [*checks, *manifest.get("bootstrap", [])]}
+            additions.append(dict(check, id=unique_id(used, check["id"])))
+            return
+
+
 def ci_plan(target, inventory, manifest, thin, probe):
     if thin:
         ci_action = "preserve"
@@ -459,6 +473,8 @@ def plan_install(origin, pin, target, options, validate):
     pack_rules = load_packs(target, options.rule_pack, RULES)
     candidates = preview(target, inventory["manifests"], manifest, notes, pack_rules)
     additions = selected_additions(target, manifest, candidates, options, validate)
+    if policy_source == "discovered":
+        add_default_complexity(manifest, candidates, additions)
     updated = None
     if additions:
         manifest["checks"].extend(additions)
@@ -516,8 +532,8 @@ def plan_install(origin, pin, target, options, validate):
         for c in manifest["checks"]
     ):
         report["review"].append(
-            "For changed-line rules in existing PR jobs, fetch the target history and pass the target "
-            "revision to ./quality verify --base. A clean CI checkout compared to HEAD has no local edits."
+            "For changed-line rules in existing PR jobs, fetch the target history and set QUALITY_DIFF_BASE "
+            "to the target revision. Use ./quality verify --base REV to also enforce changed-source mappings."
         )
     for check in manifest["checks"]:
         if check["kind"] in {

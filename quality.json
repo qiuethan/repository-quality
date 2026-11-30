@@ -2,8 +2,7 @@
   "version": 1,
   "bootstrap": [
     {"id": "test-compiler", "kind": "command", "cwd": "tests/typescript", "argv": ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]},
-    {"id": "test-ruff", "kind": "command", "argv": ["{python}", "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "--target", "tests/typescript/node_modules/.ruff-fixture", "ruff==0.17.6"]},
-    {"id": "test-complexity-analyzer", "kind": "command", "argv": ["{python}", "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "--target", "tests/typescript/node_modules/.complexity-fixture", "lizard==1.26.1", "pathspec==1.1.1", "pygments==2.21.0"]}
+    {"id": "test-ruff", "kind": "command", "argv": ["{python}", "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "--target", "tests/typescript/node_modules/.ruff-fixture", "ruff==0.17.6"]}
   ],
   "checks": [
     {
@@ -95,7 +94,7 @@
       "kind": "stdout",
       "expected": "Test suite executed and passed.\n",
       "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_complexity.py"],
-      "applies_to": [".quality/complexity.py", ".quality/lizard_adapter.py", ".quality/pattern_catalog.py", "tests/test_complexity.py"]
+      "applies_to": [".quality/complexity.py", ".quality/lizard_adapter.py", ".quality/vendor", ".quality/pattern_catalog.py", ".quality/setup.py", "tests/test_complexity.py"]
     },
     {
       "id": "complexity-growth",
@@ -103,7 +102,7 @@
       "mode": "review",
       "threshold": 10,
       "filenames": ["*.py", "*.js", "*.cjs", "*.mjs"],
-      "argv": ["env", "PYTHONPATH=tests/typescript/node_modules/.complexity-fixture", "{python}", "-B", "{lizard}", "{inputs}", "{report}"]
+      "argv": ["{python}", "-I", "-B", "{lizard}", "{inputs}", "{report}"]
     },
     {
       "id": "function-maintainability",
