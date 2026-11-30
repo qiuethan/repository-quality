@@ -231,6 +231,33 @@ class QualityCLI(unittest.TestCase):
         )
         self.assertEqual(results[-1]["tests"], 1)
 
+    def test_nonzero_junit_exit_stays_failed_and_diagnostics_are_bounded(self):
+        case = '<testcase name="case{}"><error message="{}"/></testcase>'
+        cases = "".join(case.format(i, "x" * 600) for i in range(6))
+        reports = [
+            "<testsuite>" + cases + "<system-out>private log</system-out></testsuite>",
+            '<testsuite><testcase name="ok"/></testsuite>',
+        ]
+        writer = "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2]); sys.exit(7)"
+        self.policy(
+            [
+                {
+                    "id": f"suite{i}",
+                    "kind": "junit",
+                    "argv": ["{python}", "-c", writer, "{junit}", xml],
+                }
+                for i, xml in enumerate(reports)
+            ]
+        )
+        failed, green_xml = self.run_report(1)["checks"]
+        self.assertIn("exit 7", failed["detail"])
+        self.assertIn("case4 (error)", failed["detail"])
+        self.assertNotIn("case5", failed["detail"])
+        self.assertNotIn("x" * 512, failed["detail"])
+        self.assertNotIn("private log", failed["detail"])
+        self.assertEqual(green_xml["status"], "failed")
+        self.assertEqual(green_xml["detail"], "exit 7")
+
     def test_artifact_digest(self):
         path = self.repo / "model.bin"
         self.policy(

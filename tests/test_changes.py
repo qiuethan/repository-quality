@@ -303,6 +303,78 @@ class ChangeReport(unittest.TestCase):
         ):
             self.assertIn(value, summary.read_text())
 
+    def test_junit_assertion_reaches_the_revision_summary_across_producers(self):
+        self.write("observed.txt", "0")
+        self.write(
+            "count.py",
+            """from pathlib import Path
+import sys
+from xml.etree import ElementTree as ET
+count = Path("observed.txt").read_text()
+suite = ET.Element("testsuite")
+case = ET.SubElement(suite, "testcase", classname="gallery", name="count")
+if count != "1":
+    ET.SubElement(case, "failure", message=f"expected <1>, observed {count}")
+ET.ElementTree(suite).write(sys.argv[1])
+sys.exit(count != "1")
+""",
+        )
+        self.write(
+            "count.sh",
+            """set -eu
+count=$(cat observed.txt)
+{
+    echo '<testsuite><testcase classname="gallery" name="count">'
+    if [ "$count" != 1 ]; then
+        echo "<failure>expected &lt;1&gt;, observed $count</failure>"
+    fi
+    echo '</testcase></testsuite>'
+} > "$1"
+""",
+        )
+        checks = [
+            {
+                "id": name,
+                "kind": "junit",
+                "argv": [tool, name, "{junit}"],
+                "required_cases": [{"classname": "gallery", "name": "count"}],
+            }
+            for name, tool in [("count.py", "{python}"), ("count.sh", "sh")]
+        ]
+        self.policy(checks)
+        self.commit()
+        for base, code in [("HEAD", 1), ("unknown-test-base", 2)]:
+            with self.subTest(base=base):
+                summary = self.parent / (base + ".md")
+                run = subprocess.run(
+                    [
+                        self.repo / "quality",
+                        "verify",
+                        "--base",
+                        base,
+                        "--summary",
+                        summary,
+                        "--json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+                report = json.loads(run.stdout)
+                self.assertEqual([c["exit_code"] for c in report["checks"]], [1, 0])
+                for check in report["checks"]:
+                    self.assertEqual(check["status"], "failed")
+                    self.assertIn("gallery.count", check["detail"])
+                    self.assertIn("expected <1>, observed 0", check["detail"])
+                text = summary.read_text()
+                self.assertIn(self.git("rev-parse", "HEAD"), text)
+                self.assertEqual(text.count("expected &lt;1&gt;, observed 0"), 2)
+        self.write("observed.txt", "1")
+        self.assertEqual([c["tests"] for c in self.report(0)["checks"]], [1, 1])
+        (self.repo / "observed.txt").unlink()
+        for check in self.report(1)["checks"]:
+            self.assertIn("missing or invalid JUnit report", check["detail"])
+
     def test_install_maps_known_sources_and_keeps_new_packages_visible(self):
         new = self.parent / "web"
         (new / "src").mkdir(parents=True)
