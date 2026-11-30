@@ -36,9 +36,9 @@ END { if (!found_member) print "<error/>"; print "</testcase></testsuite>" }
 
 
 class InstalledPolicy(unittest.TestCase):
-    def readme_example(self):
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        section = readme.partition("### Install a project-owned check\n")[2].split(
+    def installation_example(self):
+        guide = (ROOT / "docs/installation.md").read_text(encoding="utf-8")
+        section = guide.partition("### Install a project-owned check\n")[2].split(
             "\n### ", 1
         )[0]
         blocks = re.findall(
@@ -47,7 +47,7 @@ class InstalledPolicy(unittest.TestCase):
         self.assertCountEqual(
             [kind for kind, _ in blocks],
             ["sh", "json"],
-            "Expected the install commands and check JSON in the README example",
+            "Expected the install commands and check JSON in the installation example",
         )
         example = dict(blocks)
         commands = [
@@ -257,8 +257,8 @@ class InstalledPolicy(unittest.TestCase):
                 src.write_text("def price(items):\n    return sum(items)\n")
                 self.assertEqual(self.project_check(repo, 0)["violations"], [])
 
-    def test_readme_installs_the_same_policy_across_project_tools(self):
-        fragment_text, (preview, apply) = self.readme_example()
+    def test_guide_installs_the_same_policy_across_project_tools(self):
+        fragment_text, (preview, apply) = self.installation_example()
         check = json.loads(fragment_text)
         for program, filename, restricted, overbroad in (
             (
@@ -572,7 +572,7 @@ else:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             fragment = repo / "check.json"
-            fragment_text, _ = self.readme_example()
+            fragment_text, _ = self.installation_example()
             fragment.write_text(fragment_text)
             # Exit zero even when the report is unusable.
             script = repo / "checks/permissions"

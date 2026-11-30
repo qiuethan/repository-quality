@@ -221,6 +221,12 @@ class MissingHistory(ValueError):
 
 
 def replay_case(root, case):
+    """Check that a regression test distinguishes a faulty revision from its fix.
+
+    Replay prepares a temporary checkout for each revision. It takes the specified test fixtures from the fixed revision and runs the recipe against both versions.
+
+    The report compares each exit status and its output with the expected failure and success markers. A matching pair shows that the test detects this particular regression.
+    """
     paths = validate_case(case)
     try:
         local_git_vars = (

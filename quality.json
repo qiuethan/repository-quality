@@ -6,6 +6,20 @@
   ],
   "checks": [
     {
+      "id": "source-docs-tests",
+      "kind": "stdout",
+      "expected": "Test suite executed and passed.\n",
+      "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_source_docs.py"],
+      "applies_to": [".quality/project_guide.py", ".quality/doc_reader.py", ".quality/reader.html", ".quality/source_docs.py", ".quality/ts-docs.cjs", ".quality/runner.py", ".quality/setup.py", "tests/test_source_docs.py", "tests/typescript"]
+    },
+    {
+      "id": "documentation",
+      "kind": "stdout",
+      "expected": "Test suite executed and passed.\n",
+      "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_documentation.py"],
+      "applies_to": ["README.md", "docs", "quality", ".quality/runner.py", ".quality/checks.py", "tests/test_documentation.py"]
+    },
+    {
       "id": "independent-test-suites",
       "kind": "suite-registration",
       "files": "tests/test_*.py",
@@ -24,7 +38,7 @@
       "kind": "stdout",
       "expected": "Test suite executed and passed.\n",
       "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_portability.py"],
-      "applies_to": ["README.md", ".quality/metrics.py", "scripts/measure_functions.py", ".quality/setup.py", ".quality/runner.py", ".quality/checks.py", "examples/e2e-journey.json", "benchmarks/website-gallery", "benchmarks/misty-collector", "tests/test_portability.py"]
+      "applies_to": ["docs/installation.md", ".quality/metrics.py", "scripts/measure_functions.py", ".quality/setup.py", ".quality/runner.py", ".quality/checks.py", "examples/e2e-journey.json", "benchmarks/website-gallery", "benchmarks/misty-collector", "tests/test_portability.py"]
     },
     {
       "id": "anti-pattern-tests",

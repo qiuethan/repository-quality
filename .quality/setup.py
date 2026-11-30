@@ -50,6 +50,11 @@ FILES = (
     ".quality/thin.py",
     ".quality/adoption.py",
     ".quality/inspection.py",
+    ".quality/source_docs.py",
+    ".quality/doc_reader.py",
+    ".quality/project_guide.py",
+    ".quality/reader.html",
+    ".quality/ts-docs.cjs",
     ".quality/integration.py",
     ".quality/github_enforcement.py",
     ".quality/workflows.py",
@@ -636,6 +641,12 @@ def apply_plan(plan):
 
 
 def install(origin, pin, target, options, validate):
+    """Set up repository checks in an existing checkout.
+
+    The installer inspects the project's test commands and CI configuration, then builds a plan. A dry run shows the proposed policy and file changes so a maintainer can review them.
+
+    Applying the plan adds the launcher and policy. Contributors can then run the same checks locally that the project requires for a change.
+    """
     plan = plan_install(origin, pin, target, options, validate)
     if not options.dry_run:
         apply_plan(plan)
