@@ -1,0 +1,11 @@
+{
+  "id": "saved-note-journey",
+  "kind": "junit",
+  "fixture": {
+    "prepare": ["./checks/fixture", "prepare"],
+    "ready": ["./checks/fixture", "ready"],
+    "cleanup": ["./checks/fixture", "cleanup"]
+  },
+  "argv": ["./checks/journey", "{junit}"],
+  "required_cases": [{"classname": "notes", "name": "saved note survives reopening"}]
+}
