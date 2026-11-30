@@ -80,6 +80,53 @@ class ChangeReport(unittest.TestCase):
         (self.repo / "new module.py").unlink()
         self.assertEqual(self.report(0)["changes"]["unmapped"], [])
 
+    def test_extensionless_scripts_require_a_mapped_check(self):
+        self.write("LICENSE", "project license")
+        scripts = [
+            ("calculate", "#!/bin/sh\ntest 2 -eq 2\n", "sh"),
+            ("count", "#!/usr/bin/env node\nprocess.exit(0);\n", "node"),
+        ]
+        for name, body, _ in scripts:
+            self.write(name, body)
+        self.assertEqual(self.report(1)["changes"]["unmapped"], ["calculate", "count"])
+        self.policy(
+            [
+                self.check,
+                *[
+                    {
+                        "id": name,
+                        "kind": "command",
+                        "argv": [tool, name],
+                        "applies_to": [name],
+                    }
+                    for name, _, tool in scripts
+                ],
+            ]
+        )
+        self.assertEqual(self.report(0)["changes"]["unmapped"], [])
+        self.write("calculate", "#!/bin/sh\nexit 1\n")
+        self.assertEqual(self.report(1)["checks"][1]["status"], "failed")
+
+    def test_unfamiliar_source_needs_a_mapping_or_explicit_classification(self):
+        self.write("cart.ex", "defmodule Cart do\nend\n")
+        self.write("notes.md", "Checkout notes")
+        self.assertEqual(self.report(1)["changes"]["unmapped"], ["cart.ex"])
+        cfg = self.repo / "quality.json"
+        policy = json.loads(cfg.read_text())
+        policy["checks"][0]["applies_to"].append("cart.ex")
+        cfg.write_text(json.dumps(policy))
+        self.assertEqual(self.report(0)["changes"]["unmapped"], [])
+        (self.repo / "assets").mkdir()
+        self.write("assets/sample.fixture", "non-source test data")
+        self.assertEqual(
+            self.report(1)["changes"]["unmapped"], ["assets/sample.fixture"]
+        )
+        policy["non_source_paths"] = ["assets"]
+        cfg.write_text(json.dumps(policy))
+        changes = self.report(0)["changes"]
+        self.assertEqual(changes["unmapped"], [])
+        self.assertTrue(any("non_source_paths" in item for item in changes["review"]))
+
     def test_comment_review_uses_project_syntax_and_the_requested_base(self):
         programs = (
             ("note.py", "#", "print(1)", "print(2)", ["{python}"]),
@@ -234,6 +281,7 @@ class ChangeReport(unittest.TestCase):
             "kind": "junit",
             "argv": ["{python}", "-V", "{junit}"],
             "minimum_tests": 5,
+            "required_cases": [{"classname": "cart", "name": "total"}],
         }
         state = {
             "id": "count",
@@ -245,10 +293,14 @@ class ChangeReport(unittest.TestCase):
         self.commit()
         del weights["sha256"]
         del junit["minimum_tests"]
+        del junit["required_cases"]
         state["expected"] = "0\n"
         self.policy([weights, junit, state])
         findings = self.report(1)["changes"]["review"]
         self.assertIn("Required check count: expected stdout changed", findings)
+        self.assertIn(
+            "Required test case removed from unit: 'cart' / 'total'", findings
+        )
         self.assertTrue(any("5 to 1" in f for f in findings), findings)
         self.assertTrue(any("digest removed" in f for f in findings), findings)
 

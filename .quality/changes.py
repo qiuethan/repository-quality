@@ -10,6 +10,7 @@ import tempfile
 from collections import Counter
 from pathlib import PurePosixPath
 
+from checks import applies
 from rule_packs import adapter_applies
 from setup import FILES
 
@@ -107,11 +108,6 @@ def tracked_state(root):
     return state
 
 
-def applies(check, path):
-    file = PurePosixPath(path)
-    return any(file.is_relative_to(scope) for scope in check.get("applies_to", ()))
-
-
 def changed_ranges(root, base, file, previous_path=None):
     if file["status"] == "A" and previous_path is None:
         return None  # Every executable line reported for a new file is new.
@@ -183,12 +179,19 @@ def review_changes(root, base, files, policy):
         if path == "quality.json" and status == "M":
             raw = git(root, "show", f"{base}:./quality.json")
             try:
-                previous = {c["id"]: c for c in json.loads(raw)["checks"]}
+                old_policy = json.loads(raw)
+                previous = {c["id"]: c for c in old_policy["checks"]}
             except (ValueError, TypeError, KeyError):
                 review.append(
                     "Could not compare required checks in the previous policy"
                 )
                 continue
+            if old_policy.get("non_source_paths", []) != policy.get(
+                "non_source_paths", []
+            ):
+                review.append(
+                    "Source mapping exclusions changed. Review non_source_paths in quality.json."
+                )
             current = {c["id"]: c for c in policy["checks"]}
             for name, old in previous.items():
                 if name not in current:
@@ -209,7 +212,17 @@ def review_changes(root, base, files, policy):
                         and old.get("expected") != new["expected"]
                     ):
                         detail = "expected stdout changed"
-                    elif new["kind"] == "junit":
+                    elif new["kind"] in {"junit", "test-report"}:
+                        prior = old.get("required_cases", [])
+                        if isinstance(prior, list):
+                            for case in prior:
+                                if isinstance(case, dict) and case not in new.get(
+                                    "required_cases", []
+                                ):
+                                    review.append(
+                                        f"Required test case removed from {name}: "
+                                        f"{case.get('classname')!r} / {case.get('name')!r}"
+                                    )
                         before, after = (
                             old.get("minimum_tests", 1),
                             new.get("minimum_tests", 1),
@@ -261,6 +274,13 @@ def review_changes(root, base, files, policy):
     return review
 
 
+def extensionless_script(path):
+    if path.suffix or path.is_symlink() or not path.is_file() or path.resolve() != path:
+        return False
+    with path.open("rb") as stream:
+        return stream.read(2) == b"#!"
+
+
 def compare(root, requested, policy, *, pr_report=True):
     try:
         oid = git(
@@ -292,6 +312,10 @@ def compare(root, requested, policy, *, pr_report=True):
         if path:
             paths.setdefault(os.fsdecode(path), "A")
     files = [{"path": p, "status": s, "checks": []} for p, s in sorted(paths.items())]
+    if pr_report:
+        for file in files:
+            if file["status"] != "D" and extensionless_script(root / file["path"]):
+                file["extensionless_script"] = True
     coverage = [c for c in policy["checks"] if pr_report and c["kind"] == "coverage"]
     ranges = {
         f["path"]: changed_ranges(root, base, f)
@@ -305,7 +329,32 @@ def compare(root, requested, policy, *, pr_report=True):
     }, ranges
 
 
-def associate(changes, checks, results):
+# Common non-code formats are reviewable without a source mapping. Unfamiliar
+# extensions require an explicit decision, regardless of language.
+REVIEW_EXTENSIONS = frozenset(
+    [
+        ".md",
+        ".rst",
+        ".txt",
+        ".json",
+        ".yml",
+        ".yaml",
+        ".toml",
+        ".lock",
+        ".csv",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".svg",
+        ".ico",
+        ".pdf",
+        ".zip",
+    ]
+)
+
+
+def associate(changes, checks, results, non_source_paths=()):
     scanned = {
         c["id"]: {
             str(PurePosixPath(c.get("root", ".")) / p) for p in r.get("files", [])
@@ -318,9 +367,13 @@ def associate(changes, checks, results):
     for file in changes["files"]:
         path = file["path"]
         file_path = PurePosixPath(path)
-        is_source = file_path.suffix.lower() in CODE_EXTENSIONS or any(
-            adapter_applies(file_path, c) for c in adapters
+        suffix = file_path.suffix.lower()
+        is_source = (
+            (bool(suffix) or file.get("extensionless_script", False))
+            and suffix not in REVIEW_EXTENSIONS
+            and not any(file_path.is_relative_to(p) for p in non_source_paths)
         )
+        is_source = is_source or any(adapter_applies(file_path, c) for c in adapters)
         measured = []
         coverage_missing = False
         for check, result in zip(checks, results):
@@ -395,6 +448,11 @@ def render(changes, results):
     for result in results:
         if result["status"] == "warning":
             lines.append(f"  {result['id']} {result['status']}: {result['detail']!r}")
+        if result["status"] == "passed":
+            lines.extend(
+                f"  {result['id']} allowance: {item}"
+                for item in result.get("allowances", [])
+            )
         lines.extend("  " + finding_line(f) for f in result.get("findings", []))
         for path, evidence in result.get("coverage", {}).items():
             lines.append(

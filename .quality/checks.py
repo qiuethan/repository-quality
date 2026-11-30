@@ -2,6 +2,7 @@
 
 import glob
 import hashlib
+import json
 import os
 import signal
 import subprocess
@@ -9,7 +10,9 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from jest_report import passed_cases as jest_cases
 
 
 def unique_keys(pairs):
@@ -108,7 +111,27 @@ def junit_problem(case):
     return label
 
 
-def junit_report(path, check):
+def named_root_case(case, cwd):
+    name = case.get("name", "").strip()
+    if not name:
+        return False
+    # Some reporters count loading a file as a successful case. Older reports
+    # omit the file attribute and use its path as the case name.
+    source = case.get("file")
+    if source:
+        parts = Path(name).parts
+        return bool(parts) and Path(source).parts[-len(parts) :] != parts
+    candidate = Path(name)
+    try:
+        return (
+            not (cwd / candidate).resolve().is_relative_to(cwd)
+            or not (cwd / candidate).is_file()
+        )
+    except (OSError, ValueError):
+        return True
+
+
+def junit_cases(path, check, cwd):
     if not path.is_file():
         raise ValueError("missing or invalid JUnit report: no report file")
     try:
@@ -122,8 +145,15 @@ def junit_report(path, check):
     suite_case_count = 0
     while suites:
         suite = suites.pop()
+        direct = suite.findall("testcase")
         if suite.tag == "testsuite":
-            suite_case_count += len(suite.findall("testcase"))
+            suite_case_count += len(direct)
+        elif suite is tree and check.get("named_root_cases"):
+            if not all(named_root_case(case, cwd) for case in direct):
+                raise ValueError(
+                    "JUnit reported a file or unnamed case. Register a named behavioral test."
+                )
+            suite_case_count += len(direct)
         suites.extend(suite.findall("testsuite"))
         suites.extend(suite.findall("testsuites"))
     if suite_case_count != len(cases):
@@ -154,12 +184,24 @@ def junit_report(path, check):
             and int(suite.attrib["tests"]) != sum(1 for _ in suite.iter("testcase"))
         ):
             raise ValueError("JUnit case count disagrees with the reported total")
+    return [(case.get("classname", ""), case.get("name")) for case in cases]
+
+
+def test_count(path, check, cwd):
+    if check.get("format") == "jest-json":
+        if not path.is_file():
+            raise ValueError("missing Jest JSON report")
+        cases = jest_cases(json.loads(path.read_bytes(), object_pairs_hook=unique_keys))
+        label = "Jest"
+    else:
+        cases = junit_cases(path, check, cwd)
+        label = "JUnit"
     minimum = check.get("minimum_tests", 1)
     if len(cases) < minimum:
         raise ValueError(
-            f"JUnit recorded {len(cases)} tests, expected at least {minimum}"
+            f"{label} recorded {len(cases)} tests, expected at least {minimum}"
         )
-    executed = {(case.get("classname", ""), case.get("name")) for case in cases}
+    executed = set(cases)
     for case in check.get("required_cases", ()):
         if (case["classname"], case["name"]) not in executed:
             raise ValueError(
@@ -168,7 +210,12 @@ def junit_report(path, check):
     return len(cases)
 
 
-def coverage_report(report, source_root, root, changes):
+def applies(check, path):
+    file = PurePosixPath(path)
+    return any(file.is_relative_to(scope) for scope in check.get("applies_to", ()))
+
+
+def coverage_report(report, source_root, root, changes, check):
     tree = ET.parse(report).getroot()
     classes = tree.findall(".//class")
     if tree.tag != "coverage" or not classes:
@@ -184,6 +231,15 @@ def coverage_report(report, source_root, root, changes):
                 raise ValueError(f"invalid coverage counts for {path}")
             entries[number] = max(entries.get(number, 0), hits)
     evidence, issues = {}, []
+    executed_lines = sum(
+        1
+        for path, readings in files.items()
+        if applies(check, path) and (root / path).is_file()
+        for hits in readings.values()
+        if hits > 0
+    )
+    if not executed_lines:
+        issues.append("Coverage report contains no executed lines within applies_to")
     for path, ranges in changes.items():
         if path not in files:
             issues.append(f"{path} absent from coverage report")
@@ -201,36 +257,60 @@ def coverage_report(report, source_root, root, changes):
     return {
         "status": "failed" if issues else "passed",
         "coverage": evidence,
-        "detail": "; ".join(issues) or f"Read coverage for {len(files)} file(s)",
+        "executed_lines_in_scope": executed_lines,
+        "detail": "; ".join(issues) or f"{executed_lines} executed lines in scope",
     }
 
 
 def command(check, root, changed=None, *, env=None):
+    if "declaration" in check:
+        guard = check["declaration"]
+        data = json.loads(
+            inside(root, guard["file"]).read_text(encoding="utf-8"),
+            object_pairs_hook=unique_keys,
+        )
+        for key in guard["keys"]:
+            data = data.get(key) if isinstance(data, dict) else None
+        if data != guard["value"]:
+            return {
+                "status": "failed",
+                "detail": f"Changed declaration in {guard['file']} at {guard['keys']}; review the command before updating the policy",
+            }
     cwd = inside(root, check.get("cwd", "."))
     with tempfile.TemporaryDirectory(prefix="repo-quality-") as tmp:
-        report = Path(tmp) / "report.xml"
-        argv = [
-            sys.executable
-            if a == "{python}"
-            else a.replace("{junit}", str(report)).replace("{coverage}", str(report))
-            for a in check["argv"]
-        ]
+        report = Path(tmp) / (
+            "report.json" if check.get("format") == "jest-json" else "report.xml"
+        )
+        argv = []
+        for arg in check["argv"]:
+            if arg == "{python}":
+                argv.append(sys.executable)
+            elif check["kind"] == "test-report":
+                argv.append(arg.replace("{report}", str(report)))
+            else:
+                argv.append(
+                    arg.replace("{junit}", str(report)).replace(
+                        "{coverage}", str(report)
+                    )
+                )
         result = execute(argv, cwd, check.get("timeout", 300), env=env)
-        if result["status"] == "passed" and check["kind"] == "junit":
+        if result["status"] == "passed" and check["kind"] in {"junit", "test-report"}:
             try:
-                result["tests"] = junit_report(report, check)
+                result["tests"] = test_count(report, check, cwd)
                 result["detail"] = f"{result['tests']} test case(s) passed"
             except ValueError as e:
                 result.update(status="failed", detail=str(e))
-        elif result["status"] == "failed" and check["kind"] == "junit":
+        elif result["status"] == "failed" and check["kind"] in {"junit", "test-report"}:
             try:
-                junit_report(report, check)
+                test_count(report, check, cwd)
             except ValueError as e:
                 result["detail"] += f"; {e}"
         if result["status"] == "passed" and check["kind"] == "coverage":
             try:
                 source = inside(root, check.get("source_root", "."))
-                result.update(coverage_report(report, source, root, changed or {}))
+                result.update(
+                    coverage_report(report, source, root, changed or {}, check)
+                )
             except (OSError, ET.ParseError, ValueError) as exc:
                 result.update(status="failed", detail=f"Coverage report: {exc}")
         return result

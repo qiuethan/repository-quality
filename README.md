@@ -62,7 +62,7 @@ Preview and apply use the same inspection and installation plan. Review the comm
 
 The installer writes a launcher, source under `.quality/`, a project-owned `quality.json`, and a pointer in `AGENTS.md`. It adds the same command to an existing root Markdown README so contributors can find it from the project overview. In repositories with a pull request or merge-group workflow, the new policy runs locally and a maintainer controls integration with existing CI. The installer preserves a project-owned workflow at the proposed path and flags unreadable workflows for review. Otherwise it adds the included workflow. Commit the generated files so every contributor can run the same command. Repeat installation preserves existing instructions and policy, and reports conflicting runner files before writing.
 
-Selection starts with a root `make check` when the inspected recipes qualify. Otherwise it considers standard package scripts, supported pytest setups, and literal `cargo test` commands declared in PR CI in a directory containing `Cargo.toml`. The Rust adapter preserves the CI arguments. Multiple variants, filtered or compile-only commands, and jobs that depend on CI environment or services require review. Fixers, recognized failure-masking commands, opaque package wrappers, and specialized suites are presented for review. Guarded CI builds keep their original setup. A maintainer should review the scope of each selected command and supply project-specific paths for `verify --base`, especially for Make aggregates and Rust workspace members. Static inspection can identify visible conventions and hazards. A known-bad change is needed to establish what a gate actually catches.
+Selection starts with a root `make check` when the inspected recipes qualify. Otherwise the installer considers standard package scripts and supported pytest setups. For npm scripts that run exactly `node --test` or `vitest run`, and for pytest, the installed gate requires a fresh report with executed cases. If the npm package declares Jest and its test script is exactly `jest`, the installer runs the same script with native JSON reporting. The check records the script declaration and requires a fresh, uninterrupted run with passing cases. Other package test commands need a maintainer to select an evidence producer. PR CI keeps its declared Cargo suites and guarded builds. Recognized package compiler and build scripts record the inspected declaration in policy. Changing it requires review. Informational or unrecognized typecheck invocations produce a blocking review entry. Explicit project policies and aggregate Make targets keep their own evidence contract. A known-bad change establishes what each gate actually catches.
 
 An empty policy fails verification. Supply an explicit policy with `--config path/to/quality.json` to install your own selection. An existing policy takes precedence over inferred candidates.
 
@@ -237,13 +237,13 @@ The bundled `.quality/vendor/pyyaml.zip` contains unmodified pure-Python sources
 
 Run `./quality verify --base origin/main` to compare the current checkout with its common ancestor with the target branch. Use `--base HEAD` for local edits. The comparison includes staged, unstaged, and nonignored untracked files under the directory containing `quality.json`. Renames appear as a deletion and an addition. All required checks run. The included workflow fetches history and puts the report in the GitHub Actions job summary for pull requests and merge groups. The summary lists the changed file count for each anti-pattern check, including checks that selected zero files. [Ten-PR calibration](docs/pilots/anti-pattern-calibration.md)
 
-The report lists each changed path, the applicable checks, their results, and any measured line coverage. A new or modified file with a recognized source extension and no mapped check fails PR verification. Unmapped documentation, other extensions, deletions, and changes to the managed verifier files are listed for inspection. Removed or edited required checks, deleted conventional test files, removed Python test functions, and added Python skip decorators also appear for review. Review findings are advisory. Configure owner review in GitHub when a human decision should be required.
+The report lists each changed path, the applicable checks, their results, and any measured line coverage. New or modified files with unfamiliar suffixes also need a mapped check. Extensionless scripts with a shebang also need a mapping, even without execute permission. Other extensionless paths, common document, data and asset formats, deletions, and managed verifier files are listed for inspection. Use the top-level `non_source_paths` array to classify additional literal files or directories, such as a binary fixture directory. Changes to these exclusions appear in the review report. Removed or edited required checks, deleted conventional test files, removed Python test functions, and added Python skip decorators also appear for review. Review findings are advisory. Configure owner review in GitHub when a human decision should be required.
 
 If Git cannot resolve the requested base or find a common ancestor, the verifier still runs every required check. It returns exit 2 and reports the comparison as unavailable. The test results are usable for diagnosis. Changed-file and changed-line evidence require a valid base.
 
 Use `./quality verify --check-writes` to detect checks that edit tracked state. In a committed Git checkout it compares HEAD and the staged and unstaged changes in the project before and after the suite. It also catches a second edit to a file that was already dirty. A difference fails verification and leaves the files available for inspection. Untracked build artifacts and transient edits reverted during the run are outside this comparison. Run it with a single writer when attributing a change to the suite.
 
-Set `applies_to` on command and JUnit checks to list literal paths relative to the policy directory. Directory entries include descendants. Each mapping records the intended scope of the check. A passing build or test command leaves line coverage **unmeasured**. Artifact checks match their artifact and import checks identify the files they actually scanned.
+Set `applies_to` on command and test-report checks to list literal paths relative to the policy directory. Directory entries include descendants. Each mapping records the intended scope of the check. A passing build or test command leaves line coverage **unmeasured**. Artifact checks match their artifact and import checks identify the files they actually scanned.
 
 To measure which changed lines executed, configure a test command that writes fresh Cobertura XML. For a Python package using pytest and pytest-cov, this check runs the tests and requires hits on the changed executable lines reported for `cart.py`:
 
@@ -256,7 +256,7 @@ To measure which changed lines executed, configure a test command that writes fr
 }
 ```
 
-Install the coverage producer in project bootstrap. By default, the XML filenames resolve relative to the policy directory. Set `source_root` if the producer strips a directory prefix. In PR mode a missing scoped file or a changed executable line with zero hits fails the check. The report shows hit and missed line numbers. Coverage establishes execution. An assertion such as `total(10, 3) == 30` checks the expected behavior.
+Install the coverage producer in project bootstrap. Each run reports `executed_lines_in_scope`, the number of distinct file/line pairs with positive hits in existing source files under `applies_to`. Zero fails even when no comparison base is requested. By default, the XML filenames resolve relative to the policy directory. Set `source_root` if the producer strips a directory prefix. In PR mode a missing scoped file or a changed executable line with zero hits fails the check. The report shows hit and missed line numbers. Coverage establishes execution. An assertion such as `total(10, 3) == 30` checks the expected behavior.
 
 ### Require the check on GitHub
 
@@ -285,15 +285,20 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 | `suite-registration` | Each file selected by `files` has one policy check matching `suite_argv` in the same `cwd`. |
 | `command` | The exact argument list starts and exits zero before its timeout. Use this for compilers, format checks, and tools with reliable exit codes. A command alone cannot detect a test runner that reports success after skipping its tests. |
 | `stdout` | The command exits zero and prints the exact nonempty UTF-8 value in `expected`, including any final newline. Stderr is kept for diagnostics. A missing value or a mismatch fails the check. |
+| `test-report` | A command writes a fresh `junit` or `jest-json` report to `{report}`. Executed cases must meet `minimum_tests` (default 1) and include every `required_cases` entry. Failed or skipped cases invalidate the result. |
 | `junit` | The command exits zero and writes a fresh JUnit XML file to `{junit}`. It must contain at least `minimum_tests` cases (default 1), with matching declared totals and zero skips, failures, or errors. |
-| `coverage` | The command exits zero and writes a parseable Cobertura XML file to `{coverage}`. With `--base`, every reported changed executable line in scope must have run. |
+| `metrics` | A project analyzer writes fresh measurements for named subjects. New violations, growth beyond a reviewed allowance, and missing reports fail the check. |
+| `review-required` | Always blocks until the owner resolves the installer’s recorded decision in policy. |
+| `coverage` | The command exits zero and writes fresh Cobertura XML to `{coverage}` with at least one executed line inside `applies_to`. With `--base`, every reported changed executable line in scope must also have run. |
 | `artifact` | `path` names a nonempty regular file. Set `sha256` to require the exact approved bytes. A checkpoint presence check alone says nothing about model accuracy. |
 | `imports` | The scanner finds files in `source` and rejects static imports into any `forbid` path. Both scanners can allow specific existing imports through a reviewed baseline. Missing paths, empty source coverage, syntax errors, and unsupported languages fail the check. |
 | `anti-pattern` | A selected native rule examines changed lines in its package. The report includes the base revision, file count, findings and analysis errors. |
 | `comment-review` | Git changes beneath a configured comment prefix prompt a human review. `filenames` selects basenames under the optional `cwd`. |
 | `regression` | The focused command in the named project case runs against current files, exits zero and emits every expected success marker. |
 
-`command`, `stdout` and `junit` accept `cwd` and a timeout in seconds (default 300). Arguments are passed directly to the executable. `{python}` selects the interpreter running the launcher. Activate the project's virtual environment before starting, or invoke `path/to/python quality verify`. Treat policy commands as project code and run untrusted pull requests with restricted credentials.
+`command`, `stdout`, `test-report` and `junit` accept `cwd` and a timeout in seconds (default 300). Arguments are passed directly to the executable. `{python}` selects the interpreter running the launcher. Activate the project's virtual environment before starting, or invoke `path/to/python quality verify`. Treat policy commands as project code and run untrusted pull requests with restricted credentials.
+
+For Jest JSON, the case `classname` is the enclosing suite titles joined with spaces and `name` is the individual test title. Parameterized cases use the expanded title. Configure critical cases explicitly when their absence should block a passing suite. Removing a required case from the policy names it in the PR review report. The adapter checks per-case outcomes and aggregate counts, including pending, todo and expected-failure cases. It uses Jest’s built-in `--json --outputFile` options. [Jest CLI](https://jestjs.io/docs/cli#--outputfilefilename) · [Website replay](docs/pilots/historical-replay.md)
 
 Choose a stable, public observation with the project owner. For example, a project can run `./checks/read-saved-count` to read a count back from a restarted app and print it. Save the following check and install it with `./quality init /path/to/project --add-check saved-count.json`. Verification compares the complete output. A failure shows a bounded preview of the expected and observed values. Editing the expectation appears in the PR review report. [Misty trial](docs/pilots/misty.md#read-back-the-saved-event-count)
 
@@ -302,6 +307,26 @@ Choose a stable, public observation with the project owner. For example, a proje
 ```
 
 For `imports`, `root` defaults to the repository. Python projects should set it to the import root (for example, `src` in a src layout). The scanner reads imports with the Python AST, including relative imports. TypeScript reads the `tsconfig.json` in `root` and resolves literal imports, re-exports, type imports, and literal dynamic imports and `require` calls. JS source covered by that config can also be checked. Computed imports, runtime module loading, and other languages require separate checks. Configure independent TypeScript projects individually.
+
+### Enforce maintainability limits in a legacy repository
+
+Choose a project analyzer that enumerates the functions or modules you want to measure. It can use any language. Have it write one JSON object to the supplied output path, with a stable subject name and all configured measurements for every subject. For example, `{"src/cart::total":{"lines":42,"parameters":2}}` reports one function. Empty reports, missing measurements and duplicate keys fail verification.
+
+On a fresh policy, `./quality init` automatically registers an existing project executable named `checks/measure-functions`. It receives the output path as its one argument. The proposed limits are 120 physical lines and eight parameters per function. Review the scope and limits in `init --dry-run`. The analyzer first runs at verification time.
+
+To add a check to an existing policy or configure a different command or limits, save the following rule as `function-size.json` and run `./quality init /path/to/project --add-check function-size.json`. Supply the analyzer at `checks/measure-functions` in that project.
+
+```json
+{
+  "id": "function-size",
+  "kind": "metrics",
+  "argv": ["./checks/measure-functions", "{metrics}"],
+  "limits": {"lines": 120, "parameters": 8},
+  "baseline": {"src/cart::legacy_total": {"lines": 142}}
+}
+```
+
+Choose limits with the project owner. An allowance applies to one named subject and measurement. A 143-line `legacy_total` fails. If it shrinks to 135 lines, lower its allowance in the same change. Remove the allowance once the function meets the limit or is deleted. Run `./quality check function-size` for the measurements. The full `verify` command runs the same check. Repositories without a configured producer see the gap during installation.
 
 ### Adopt an import boundary in a legacy project
 
@@ -322,7 +347,7 @@ When a JUnit test fails, the terminal, JSON report and PR job summary show the c
 
 The verifier includes up to five cases per check and 512 characters of the message per case. It reads the failure, error or skip message, using the element text when the message is absent. Use assertion values suitable for the PR audience. A tool that exits with an error can still supply a report. Its exit code remains a failure even if the report says every test passed.
 
-`verify --json` includes a status and duration for each check, bounded command output, and executed test counts for passing JUnit checks. Completed import scans list the language, source scope, and exact files inspected relative to the import root. The report includes Git HEAD and whether the worktree was dirty when verification started. Exit 0 means every required check passed. Exit 1 means at least one failed or could not run. Exit 2 indicates a configuration or usage error.
+`verify --json` includes a status and duration for each check, bounded command output, and executed test counts for passing JUnit and Jest reports. Completed import scans list the language, source scope, and exact files inspected relative to the import root. The report includes Git HEAD and whether the worktree was dirty when verification started. Exit 0 means every required check passed. Exit 1 means at least one failed or could not run. Exit 2 indicates a configuration or usage error.
 
 Bootstrap and verification reports record the policy schema version, the SHA-256 of the policy bytes used and a SHA-256 fingerprint of the installed runner files in `provenance`. Command checks include their configured working directory and argument list with placeholders intact. A PR job summary includes HEAD, the dirty flag and both fingerprints. PR evidence includes the resolved merge base when available. A clean Git revision and these fingerprints identify the source, policy and runner behind a report. A dirty checkout also includes local inputs. If a bootstrap step fails, `not_run` names each later step and the step that blocked it.
 

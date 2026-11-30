@@ -186,6 +186,13 @@ class InstalledChecks(unittest.TestCase):
                 1,
                 "skipped 1",
             ),
+            (
+                body.format(30).replace(
+                    "    def test", "    @unittest.expectedFailure\n    def test"
+                ),
+                1,
+                "expected failures: 1",
+            ),
             (body.format(25), 0, "Ran 1 test"),
         ]:
             with self.subTest(source=source):

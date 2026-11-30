@@ -21,6 +21,8 @@ def main(filename):
         result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful():
         return 1
+    if result.expectedFailures:
+        sys.exit(f"Suite contains expected failures: {len(result.expectedFailures)}")
     if not result.testsRun or result.skipped:
         sys.exit(
             f"Expected executed tests with no skips, ran {result.testsRun}, skipped {len(result.skipped)}"

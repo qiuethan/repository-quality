@@ -192,11 +192,14 @@ jobs:
         self.put(".github/workflows/rust.yml", workflow)
         plan = self.plan("--dry-run")
         checks = plan["policy"]["checks"]
-        self.assertEqual(
-            [(c.get("cwd"), c["argv"]) for c in checks],
-            [("engine", ["cargo", "test", "--locked", "--offline"])],
+        self.assertEqual(checks, [])
+        cargo = next(
+            d
+            for d in plan["discovery"]
+            if d["command"] == "cargo test --locked --offline"
         )
-        self.assertIn("engine/src", checks[0]["applies_to"])
+        self.assertEqual((cargo["cwd"], cargo["decision"]), ("engine", "existing-ci"))
+        self.assertIn("executed-case", cargo["reason"])
         for review in (
             workflow.replace("--offline", "--no-run"),
             workflow.replace("--offline", "-- --list"),
@@ -384,8 +387,8 @@ jobs:
         self.assertEqual(self.plan(), preview)
         self.assertEqual(preview["ci"]["action"], "preserve")
         self.assertEqual(
-            {tuple(c["argv"]) for c in preview["policy"]["checks"]},
-            {("npm", "run", "lint"), ("npm", "run", "test")},
+            {tuple(c["argv"]) for c in preview["policy"]["checks"] if "argv" in c},
+            {("npm", "run", "lint")},
         )
         self.assertEqual(preview["policy"]["bootstrap"][0]["cwd"], "client")
         self.assertEqual(
@@ -395,6 +398,7 @@ jobs:
         self.assertNotIn("private-value", json.dumps(preview))
         by_cmd = {d["command"]: d for d in preview["discovery"]}
         self.assertEqual(by_cmd["npm run build"]["decision"], "existing-ci")
+        self.assertEqual(by_cmd["npm run test"]["decision"], "review")
         self.assertEqual(by_cmd["npm run test"]["ci_steps"][0]["step"], 1)
         self.assertIn(
             "Node 24 (client/.nvmrc)", by_cmd["npm run lint"]["prerequisites"]
@@ -470,12 +474,109 @@ jobs:
         self.put("quality.json", json.dumps(policy))
         report = self.plan()
         self.assertEqual(report["policy"], policy)
-        self.assertEqual(report["discovery"][0]["decision"], "candidate")
+        self.assertEqual(report["discovery"][0]["decision"], "review")
         self.assertEqual(report["ci"]["action"], "preserve")
         self.assertEqual(
             (self.repo / ".github/workflows/quality.yml").read_text(),
             "on: push\njobs: {}\n",
         )
+
+    def test_discovered_jest_suite_preserves_ci_scope_and_requires_fresh_evidence(self):
+        manifest = {"scripts": {"test": "jest"}, "devDependencies": {"jest": "30.5.2"}}
+        self.put("app/package.json", json.dumps(manifest))
+        self.put(
+            ".github/workflows/test.yml",
+            "on: pull_request\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm test\n        working-directory: app\n",
+        )
+        self.put("app/node_modules/.bin/jest", "#!/bin/sh\nexit 0\n")
+        (self.repo / "app/node_modules/.bin/jest").chmod(0o755)
+        plan = self.plan()
+        rule = plan["policy"]["checks"][0]
+        self.assertEqual(
+            (rule["kind"], rule.get("format")), ("test-report", "jest-json")
+        )
+        self.assertEqual(plan["ci"]["integration"]["status"], "proposed")
+
+        def run():
+            p = subprocess.run(
+                [self.repo / "quality", "verify", "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            return json.loads(p.stdout)["checks"][0]["detail"].lower()
+
+        self.assertIn("report", run())
+        manifest["scripts"]["test"] = "jest --listTests"
+        self.put("app/package.json", json.dumps(manifest))
+        self.assertIn("declaration", run())
+
+    def test_inferred_node_gate_requires_executed_tests(self):
+        self.put("package.json", '{"scripts":{"test":"node --test"}}')
+        self.plan()
+        for source, expected in [
+            (None, 1),
+            ("// file with no registered test", 1),
+            ("require('node:test').skip('total', () => {});", 1),
+            ("require('node:test')('total', () => {});", 0),
+            ("require('node:test')('total', () => {throw Error('bad total')});", 1),
+        ]:
+            if source:
+                self.put("total.test.cjs", source)
+            p = subprocess.run(
+                [self.repo / "quality", "verify", "--json"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p.returncode, expected, p.stdout + p.stderr)
+            if not expected:
+                self.assertEqual(json.loads(p.stdout)["checks"][0]["tests"], 1)
+
+    def test_typecheck_requires_real_compilation_and_detects_declaration_drift(self):
+        def manifest(cmd):
+            return json.dumps({"scripts": {"typecheck": cmd}})
+
+        self.put("package.json", manifest("tsc --noEmit --listFilesOnly"))
+        plan = self.plan("--dry-run")
+        self.assertEqual(plan["discovery"][0]["decision"], "review")
+        (self.repo / "quality.json").write_text(json.dumps(plan["policy"]))
+        self.plan()
+        p = subprocess.run(
+            [self.repo / "quality", "verify", "--json"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertEqual(json.loads(p.stdout)["checks"][0]["kind"], "review-required")
+        (self.repo / "quality.json").unlink()
+        self.put("package.json", manifest("tsc --noEmit"))
+        self.put(
+            "tsconfig.json", '{"compilerOptions":{"strict":true},"include":["src"]}'
+        )
+        self.put("src/total.ts", "export const total: number = 3;")
+        (self.repo / "node_modules").symlink_to(
+            TOOL.parent / "tests/typescript/node_modules", target_is_directory=True
+        )
+        self.plan()
+
+        def verify(code):
+            p = subprocess.run(
+                [self.repo / "quality", "verify", "--json"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+            return json.loads(p.stdout)["checks"][0]
+
+        verify(0)
+        self.put("src/total.ts", "export const total: number = 'oops';")
+        self.assertIn("TS2322", verify(1)["output"])
+        self.put("package.json", manifest("tsc --noEmit --listFilesOnly"))
+        self.assertIn("declaration", verify(1)["detail"].lower())
 
     def test_installed_nested_check_rejects_broken_source(self):
         self.put(

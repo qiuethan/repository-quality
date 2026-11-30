@@ -331,6 +331,20 @@ def node_checks(source, raw, files):
             )
             for stage in stages
         )
+        if simple and name in {"typecheck", "build"}:
+            details["script_body"] = body
+        if (
+            name == "test"
+            and body.strip() == "jest"
+            and any(
+                isinstance(group, dict)
+                and isinstance(group.get("jest"), str)
+                and group["jest"].strip()
+                for group in (pkg.get("devDependencies"), pkg.get("dependencies"))
+            )
+        ):
+            details["declared_jest"] = True
+            details["script_body"] = body
         result.append(
             {
                 "source": source.as_posix(),
@@ -524,12 +538,29 @@ def coverage_gaps(checks, workflows, files):
     return gaps
 
 
+def function_metrics_declarations(files):
+    path = "checks/measure-functions"
+    if files.path(path) is None:
+        return []
+    return [
+        {
+            "source": path,
+            "cwd": ".",
+            "command": "./" + path + " {metrics}",
+            "description": "Measure function length and parameter count",
+            "kind": "metrics",
+            "prerequisites": [],
+        }
+    ]
+
+
 def inspect_repo(root):
     root = root.resolve()
     if not root.is_dir():
         raise ValueError(f"directory does not exist: {root}")
     files = Sources(root)
-    checks, packages, workflows = [], [], []
+    checks = function_metrics_declarations(files)
+    packages, workflows = [], []
     pytest_dirs = set()
     cargo_manifests = {}
     for source in manifests(root):

@@ -197,6 +197,171 @@ class QualityCLI(unittest.TestCase):
             [{"cwd": ".", "argv": expected}],
         )
 
+    def test_coverage_requires_executed_lines_within_its_declared_scope(self):
+        for directory in ("src", "src-other"):
+            source = self.repo / directory
+            source.mkdir()
+            (source / "cart").write_text("return total\n")
+        report_file = self.repo / "readings.xml"
+        for producer in (
+            ["sh", "-c", 'cat readings.xml > "$1"', "_", "{coverage}"],
+            [
+                "{python}",
+                "-c",
+                "import shutil,sys; shutil.copyfile('readings.xml', sys.argv[1])",
+                "{coverage}",
+            ],
+        ):
+            self.policy(
+                [
+                    {
+                        "id": "cart",
+                        "kind": "coverage",
+                        "argv": producer,
+                        "applies_to": ["src"],
+                    }
+                ]
+            )
+            for path, hits, expected in (
+                ("src/cart", 0, 1),
+                ("src-other/cart", 1, 1),
+                ("src/deleted", 1, 1),
+                ("src/cart", 1, 0),
+            ):
+                with self.subTest(producer=producer[0], path=path, hits=hits):
+                    report_file.write_text(
+                        f'<coverage><packages><package><classes><class filename="{path}">'
+                        f'<lines><line number="1" hits="{hits}"/></lines></class></classes></package></packages></coverage>'
+                    )
+                    result = self.run_report(expected)["checks"][0]
+                    self.assertEqual(
+                        result["status"], "failed" if expected else "passed"
+                    )
+                    self.assertEqual(
+                        result.get("executed_lines_in_scope"), 0 if expected else 1
+                    )
+                    if expected:
+                        self.assertIn("no executed lines", result["detail"].lower())
+            report_file.unlink()
+            self.assertEqual(self.run_report(1)["checks"][0]["status"], "failed")
+
+    @staticmethod
+    def one_passing_jest_case():
+        case = {
+            "ancestorTitles": ["cart"],
+            "title": "total",
+            "status": "passed",
+            "failureMessages": [],
+            "failing": False,
+        }
+        suite = {"assertionResults": [case], "status": "passed"}
+        return {
+            "success": True,
+            "wasInterrupted": False,
+            "testResults": [suite],
+            "numTotalTestSuites": 1,
+            "numPassedTestSuites": 1,
+            "numFailedTestSuites": 0,
+            "numPendingTestSuites": 0,
+            "numRuntimeErrorTestSuites": 0,
+            "numTotalTests": 1,
+            "numPassedTests": 1,
+            "numFailedTests": 0,
+            "numPendingTests": 0,
+            "numTodoTests": 0,
+        }
+
+    def test_project_test_reports_share_named_case_and_execution_requirements(self):
+        for fmt, producer, evidence in (
+            (
+                "jest-json",
+                ["sh", "-c", 'cat evidence > "$1"', "_", "{report}"],
+                json.dumps(self.one_passing_jest_case()),
+            ),
+            (
+                "junit",
+                [
+                    "{python}",
+                    "-c",
+                    "import shutil,sys; shutil.copyfile('evidence',sys.argv[1])",
+                    "{report}",
+                ],
+                '<testsuite><testcase classname="cart" name="total"/></testsuite>',
+            ),
+        ):
+            with self.subTest(format=fmt):
+                rule = {
+                    "id": "cart",
+                    "kind": "test-report",
+                    "format": fmt,
+                    "argv": producer,
+                    "required_cases": [{"classname": "cart", "name": "total"}],
+                }
+                self.policy([rule])
+                path = self.repo / "evidence"
+                path.write_text(evidence)
+                self.assertEqual(self.run_report(0)["checks"][0]["tests"], 1)
+                self.policy([dict(rule, minimum_tests=2)])
+                self.assertIn(
+                    "expected at least 2", self.run_report(1)["checks"][0]["detail"]
+                )
+                self.policy(
+                    [
+                        dict(
+                            rule,
+                            required_cases=[{"classname": "cart", "name": "other"}],
+                        )
+                    ]
+                )
+                self.assertIn(
+                    "missing required test case",
+                    self.run_report(1)["checks"][0]["detail"],
+                )
+                self.policy([rule])
+                path.unlink()
+                self.assertEqual(self.run_report(1)["checks"][0]["status"], "failed")
+
+    def test_jest_report_rejects_skipped_assertions_and_inconsistent_results(self):
+        self.policy(
+            [
+                {
+                    "id": "cart",
+                    "kind": "test-report",
+                    "format": "jest-json",
+                    "argv": ["sh", "-c", 'cat evidence > "$1"', "_", "{report}"],
+                }
+            ]
+        )
+        good = self.one_passing_jest_case()
+        suite = good["testResults"][0]
+        assertion = suite["assertionResults"][0]
+        reports = [
+            dict(good, **change)
+            for change in (
+                {"wasInterrupted": True},
+                {"numTotalTests": 2},
+                {"numPassedTests": True},
+                {"success": False},
+                {"testResults": []},
+                {"testResults": [dict(suite, assertionResults=[])]},
+            )
+        ]
+        for change in (
+            {"status": "failed"},
+            {"status": "pending"},
+            {"status": "todo"},
+            {"failing": True},
+            {"title": ""},
+        ):
+            cases = [dict(assertion, **change)]
+            reports.append(
+                dict(good, testResults=[dict(suite, assertionResults=cases)])
+            )
+        for report in [*reports, {}]:
+            with self.subTest(report=report):
+                (self.repo / "evidence").write_text(json.dumps(report))
+                self.assertEqual(self.run_report(1)["checks"][0]["status"], "failed")
+
     def test_fresh_junit_evidence(self):
         values = [
             (None, 1),

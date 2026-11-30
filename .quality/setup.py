@@ -1,11 +1,14 @@
 """Install the checked-in runner without replacing project-owned files."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
 import stat
 import tempfile
 from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
 
 from adoption import adoption
@@ -26,6 +29,8 @@ FILES = (
     ".quality/runner.py",
     ".quality/replay.py",
     ".quality/checks.py",
+    ".quality/jest_report.py",
+    ".quality/metrics.py",
     ".quality/comment_review.py",
     ".quality/feedback.py",
     ".quality/patterns.py",
@@ -266,25 +271,17 @@ def render_plan(report, dry_run):
     return "\n".join(lines)
 
 
-def install(
-    origin,
-    pin,
-    target,
-    requested,
-    dry_run,
-    validate,
-    as_json=False,
-    enable=(),
-    intents=(),
-    packs=(),
-    thin=False,
-    release=None,
-    check_files=(),
-    enforcement_probe=None,
-):
-    target = target.resolve()
-    inventory = inspect_repo(target)
-    proposed, decisions = adoption(target, inventory)
+@dataclass
+class InstallPlan:
+    target: Path
+    report: dict
+    config_bytes: bytes
+    updated: bytes | None
+    create: dict
+    appends: dict
+
+
+def runtime_files(origin, pin, target, thin, release):
     launcher = (origin / ".quality/thin.py").read_bytes()
     existing = managed_path(target, "quality")
     installed = existing.read_bytes() if existing.is_file() else None
@@ -305,26 +302,13 @@ def install(
             release = release_file.read_text(encoding="ascii").strip()
     if release is not None:
         contents[".quality-release"] = (validate_tag(release) + "\n").encode()
-    config = managed_path(target, "quality.json")
-    if requested:
-        policy_source = "explicit"
-        contents["quality.json"] = requested.read_bytes()
-    elif config.exists():
-        policy_source = "existing"
-    else:
-        policy_source = "discovered"
-        contents["quality.json"] = (json.dumps(proposed, indent=2) + "\n").encode()
-    original = config.read_bytes() if config.exists() else None
-    raw = contents.get("quality.json", original)
-    if original is not None and raw != original:
-        raise ValueError("conflict at quality.json. Existing file preserved.")
-    manifest = validate(raw.decode(), target, allow_empty=True)
-    notes = list(inventory["review"])
-    pack_rules = load_packs(target, packs, RULES)
-    candidates = preview(target, inventory["manifests"], manifest, notes, pack_rules)
+    return contents, thin, release
+
+
+def selected_additions(target, manifest, candidates, options, validate):
     by_id = {row["id"]: row for row in candidates if row["id"]}
-    selected = list(enable)
-    for intent in dict.fromkeys(intents):
+    selected = list(options.enable_check)
+    for intent in dict.fromkeys(options.enable_intent):
         matches = [r for r in candidates if r.get("intent") == intent]
         if not matches:
             raise ValueError(
@@ -351,7 +335,7 @@ def install(
         if row["edit"]:
             additions.append(row["edit"]["value"])
     by_check_id = {c["id"]: c for c in [*manifest["checks"], *additions]}
-    for path in check_files:
+    for path in options.add_check:
         check = json.loads(
             path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys
         )
@@ -367,25 +351,10 @@ def install(
         else:
             additions.append(check)
             by_check_id[name] = check
-    updated = None
-    if additions:
-        manifest["checks"].extend(additions)
-        data = (json.dumps(manifest, indent=2) + "\n").encode()
-        validate(data.decode(), target, allow_empty=True)
-        notes = list(inventory["review"])
-        candidates = preview(
-            target, inventory["manifests"], manifest, notes, pack_rules
-        )
-        if original is None:
-            contents["quality.json"] = data
-        else:
-            contents.pop("quality.json", None)
-            updated = data
-    if policy_source != "discovered":
-        for item in decisions:
-            if item["decision"] in {"required", "bootstrap"}:
-                item["decision"] = "candidate"
-                item["reason"] += "; effective policy is " + policy_source
+    return additions
+
+
+def ci_plan(target, inventory, manifest, thin, probe):
     if thin:
         ci_action = "preserve"
         reason = "Provision the pinned runtime in CI before integrating the verifier."
@@ -398,12 +367,14 @@ def install(
     else:
         ci_action, reason = workflow_plan(target, inventory)
         integration = integration_preview(inventory, manifest, ci_action)
-    if enforcement_probe is not None:
-        evidence = probe_enforcement(target, enforcement_probe)
+    if probe is not None:
+        evidence = probe_enforcement(target, probe)
         integration["enforcement_evidence"] = evidence
         integration["hosted_enforcement"] = evidence["status"]
-    if ci_action == "create":
-        contents[WORKFLOW_PATH] = WORKFLOW.encode()
+    return ci_action, reason, integration
+
+
+def file_edits(target, contents, updated):
     guide = managed_path(target, "AGENTS.md")
     guides = []
     if guide.exists():
@@ -458,6 +429,59 @@ def install(
                 "sha256": hashlib.sha256(updated).hexdigest(),
             }
         )
+    return create, appends, files
+
+
+def plan_install(origin, pin, target, options, validate):
+    target = target.resolve()
+    inventory = inspect_repo(target)
+    proposed, decisions = adoption(target, inventory)
+    contents, thin, release = runtime_files(
+        origin, pin, target, options.thin or bool(options.pin), options.release
+    )
+    config = managed_path(target, "quality.json")
+    if options.config:
+        policy_source = "explicit"
+        contents["quality.json"] = options.config.read_bytes()
+    elif config.exists():
+        policy_source = "existing"
+    else:
+        policy_source = "discovered"
+        contents["quality.json"] = (json.dumps(proposed, indent=2) + "\n").encode()
+    original = config.read_bytes() if config.exists() else None
+    raw = contents.get("quality.json", original)
+    if original is not None and raw != original:
+        raise ValueError("conflict at quality.json. Existing file preserved.")
+    manifest = validate(raw.decode(), target, allow_empty=True)
+    notes = list(inventory["review"])
+    pack_rules = load_packs(target, options.rule_pack, RULES)
+    candidates = preview(target, inventory["manifests"], manifest, notes, pack_rules)
+    additions = selected_additions(target, manifest, candidates, options, validate)
+    updated = None
+    if additions:
+        manifest["checks"].extend(additions)
+        data = (json.dumps(manifest, indent=2) + "\n").encode()
+        validate(data.decode(), target, allow_empty=True)
+        notes = list(inventory["review"])
+        candidates = preview(
+            target, inventory["manifests"], manifest, notes, pack_rules
+        )
+        if original is None:
+            contents["quality.json"] = data
+        else:
+            contents.pop("quality.json", None)
+            updated = data
+    if policy_source != "discovered":
+        for item in decisions:
+            if item["decision"] in {"required", "bootstrap"}:
+                item["decision"] = "candidate"
+                item["reason"] += "; effective policy is " + policy_source
+    ci_action, reason, integration = ci_plan(
+        target, inventory, manifest, thin, options.enforcement_probe
+    )
+    if ci_action == "create":
+        contents[WORKFLOW_PATH] = WORKFLOW.encode()
+    create, appends, files = file_edits(target, contents, updated)
     report = {
         "version": 1,
         "phase": "init",
@@ -479,6 +503,10 @@ def install(
         "review": notes,
         "anti_patterns": candidates,
     }
+    if not any(c["kind"] == "metrics" for c in manifest["checks"]):
+        report["review"].append(
+            "No function metrics check configured. For initial discovery, provide checks/measure-functions. For an existing policy, install a metrics check with --add-check."
+        )
     if release is not None:
         report["runtime"]["release"] = release
     if ci_action == "preserve" and any(
@@ -489,26 +517,44 @@ def install(
             "revision to ./quality verify --base. A clean CI checkout compared to HEAD has no local edits."
         )
     for check in manifest["checks"]:
-        if check["kind"] in {"command", "junit", "stdout"} and not check.get(
-            "applies_to"
-        ):
+        if check["kind"] in {
+            "command",
+            "junit",
+            "test-report",
+            "stdout",
+        } and not check.get("applies_to"):
             report["review"].append(
                 f"Review source paths for {check['id']} before enabling PR verification (--base)."
             )
-    if not dry_run:
-        if updated is not None:
-            update_policy(config, raw, updated)
-        for name, data in create.items():
-            create_file(target / name, data, executable=name == "quality")
-        for name, original in appends.items():
-            with managed_path(target, name).open("r+b") as f:
-                if os.name == "posix":
-                    import fcntl
+    return InstallPlan(target, report, raw, updated, create, appends)
 
-                    fcntl.flock(f, fcntl.LOCK_EX)
-                current = f.read()
-                if current == original:
-                    f.write(GUIDE_APPEND)
-                elif current != original + GUIDE_APPEND:
-                    raise ValueError(f"{name} changed during setup; preview again")
-    print(json.dumps(report, indent=2) if as_json else render_plan(report, dry_run))
+
+def apply_plan(plan):
+    if plan.updated is not None:
+        update_policy(
+            managed_path(plan.target, "quality.json"), plan.config_bytes, plan.updated
+        )
+    for name, data in plan.create.items():
+        create_file(plan.target / name, data, executable=name == "quality")
+    for name, original in plan.appends.items():
+        with managed_path(plan.target, name).open("r+b") as f:
+            if os.name == "posix":
+                import fcntl
+
+                fcntl.flock(f, fcntl.LOCK_EX)
+            current = f.read()
+            if current == original:
+                f.write(GUIDE_APPEND)
+            elif current != original + GUIDE_APPEND:
+                raise ValueError(f"{name} changed during setup; preview again")
+
+
+def install(origin, pin, target, options, validate):
+    plan = plan_install(origin, pin, target, options, validate)
+    if not options.dry_run:
+        apply_plan(plan)
+    print(
+        json.dumps(plan.report, indent=2)
+        if options.json
+        else render_plan(plan.report, options.dry_run)
+    )
