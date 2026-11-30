@@ -11,3 +11,7 @@ Give each independent verification responsibility a stable check ID in `quality.
 Every new verification capability must work independently of the consuming repository’s language, framework, database, vendor, and coding agent. Express the policy as an observable outcome. Keep SDK calls, schema details, tool invocations, and credentials in project-owned checks or separately selected rule packs. The shared installer and runner may use their own implementation language and must let projects supply evidence using their own tools.
 
 For a change to policy, installation, or execution, demonstrate the same outcome through `./quality verify` with two different producer tools or languages. Include a failing control and a missing-evidence case when the check requires evidence. Existing optional adapters must remain optional.
+
+## Maintainability
+
+The `function-maintainability` and `adapter-function-maintainability` checks cover Python and JavaScript functions in `.quality/` and `scripts/`. Run either with `./quality check ID`. The project policy sets function length and parameter limits. Tighten an existing allowance when refactoring improves the measurement, and remove it when the function meets the limit. New allowances and limit changes require owner review.

@@ -183,12 +183,19 @@ def review_changes(root, base, files, policy):
         if path == "quality.json" and status == "M":
             raw = git(root, "show", f"{base}:./quality.json")
             try:
-                previous = {c["id"]: c for c in json.loads(raw)["checks"]}
+                old_policy = json.loads(raw)
+                previous = {c["id"]: c for c in old_policy["checks"]}
             except (ValueError, TypeError, KeyError):
                 review.append(
                     "Could not compare required checks in the previous policy"
                 )
                 continue
+            if old_policy.get("non_source_paths", []) != policy.get(
+                "non_source_paths", []
+            ):
+                review.append(
+                    "Source mapping exclusions changed. Review non_source_paths in quality.json."
+                )
             current = {c["id"]: c for c in policy["checks"]}
             for name, old in previous.items():
                 if name not in current:
@@ -305,7 +312,32 @@ def compare(root, requested, policy, *, pr_report=True):
     }, ranges
 
 
-def associate(changes, checks, results):
+# Common non-code formats are reviewable without a source mapping. Unfamiliar
+# extensions require an explicit decision, regardless of language.
+REVIEW_EXTENSIONS = frozenset(
+    [
+        ".md",
+        ".rst",
+        ".txt",
+        ".json",
+        ".yml",
+        ".yaml",
+        ".toml",
+        ".lock",
+        ".csv",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".svg",
+        ".ico",
+        ".pdf",
+        ".zip",
+    ]
+)
+
+
+def associate(changes, checks, results, non_source_paths=()):
     scanned = {
         c["id"]: {
             str(PurePosixPath(c.get("root", ".")) / p) for p in r.get("files", [])
@@ -318,9 +350,13 @@ def associate(changes, checks, results):
     for file in changes["files"]:
         path = file["path"]
         file_path = PurePosixPath(path)
-        is_source = file_path.suffix.lower() in CODE_EXTENSIONS or any(
-            adapter_applies(file_path, c) for c in adapters
+        suffix = file_path.suffix.lower()
+        is_source = (
+            bool(suffix)
+            and suffix not in REVIEW_EXTENSIONS
+            and not any(file_path.is_relative_to(p) for p in non_source_paths)
         )
+        is_source = is_source or any(adapter_applies(file_path, c) for c in adapters)
         measured = []
         coverage_missing = False
         for check, result in zip(checks, results):
@@ -395,6 +431,11 @@ def render(changes, results):
     for result in results:
         if result["status"] == "warning":
             lines.append(f"  {result['id']} {result['status']}: {result['detail']!r}")
+        if result["status"] == "passed":
+            lines.extend(
+                f"  {result['id']} allowance: {item}"
+                for item in result.get("allowances", [])
+            )
         lines.extend("  " + finding_line(f) for f in result.get("findings", []))
         for path, evidence in result.get("coverage", {}).items():
             lines.append(

@@ -338,6 +338,11 @@ def node_checks(source, raw, files):
                 "command": command,
                 "description": f"Run the package-defined {name} script",
                 "tool_chain": [s.strip() for s in stages] if simple else [],
+                **(
+                    {"script_body": body}
+                    if simple and name in {"typecheck", "build"}
+                    else {}
+                ),
                 "kind": kind,
                 "review_reasons": reasons,
                 "prerequisites": prereqs,
@@ -524,12 +529,29 @@ def coverage_gaps(checks, workflows, files):
     return gaps
 
 
+def function_metrics_declarations(files):
+    path = "checks/measure-functions"
+    if files.path(path) is None:
+        return []
+    return [
+        {
+            "source": path,
+            "cwd": ".",
+            "command": "./" + path + " {metrics}",
+            "description": "Measure function length and parameter count",
+            "kind": "metrics",
+            "prerequisites": [],
+        }
+    ]
+
+
 def inspect_repo(root):
     root = root.resolve()
     if not root.is_dir():
         raise ValueError(f"directory does not exist: {root}")
     files = Sources(root)
-    checks, packages, workflows = [], [], []
+    checks = function_metrics_declarations(files)
+    packages, workflows = [], []
     pytest_dirs = set()
     cargo_manifests = {}
     for source in manifests(root):

@@ -24,7 +24,7 @@
       "kind": "stdout",
       "expected": "Test suite executed and passed.\n",
       "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_portability.py"],
-      "applies_to": ["README.md", ".quality/setup.py", ".quality/runner.py", ".quality/checks.py", "examples/e2e-journey.json", "benchmarks/website-gallery", "benchmarks/misty-collector", "tests/test_portability.py"]
+      "applies_to": ["README.md", ".quality/metrics.py", "scripts/measure_functions.py", ".quality/setup.py", ".quality/runner.py", ".quality/checks.py", "examples/e2e-journey.json", "benchmarks/website-gallery", "benchmarks/misty-collector", "tests/test_portability.py"]
     },
     {
       "id": "anti-pattern-tests",
@@ -88,6 +88,26 @@
       "expected": "Test suite executed and passed.\n",
       "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_case_replay.py"],
       "applies_to": [".quality/replay.py", ".quality/runner.py", ".quality/changes.py", ".quality/checks.py", ".quality/setup.py", "tests/test_case_replay.py"]
+    },
+    {
+      "id": "function-maintainability",
+      "kind": "metrics",
+      "argv": ["{python}", "-B", "scripts/measure_functions.py", "{metrics}"],
+      "limits": {"lines": 120, "parameters": 8},
+      "baseline": {
+        ".quality/runner.py::run_check": {"parameters": 9},
+        ".quality/workflows.py::parse_workflow": {"lines": 122}
+      }
+    },
+    {
+      "id": "adapter-function-maintainability",
+      "kind": "command",
+      "argv": [
+        "node", "tests/typescript/node_modules/eslint/bin/eslint.js",
+        "--no-config-lookup", "--no-inline-config",
+        "--rule", "max-lines-per-function: [error, 120]", "--rule", "max-params: [error, 8]",
+        "{.quality,scripts}/**/*.{js,cjs,mjs}"
+      ]
     },
     {
       "id": "checks-independent-of-cli",

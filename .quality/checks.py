@@ -2,6 +2,7 @@
 
 import glob
 import hashlib
+import json
 import os
 import signal
 import subprocess
@@ -108,7 +109,27 @@ def junit_problem(case):
     return label
 
 
-def junit_report(path, check):
+def named_root_case(case, cwd):
+    name = case.get("name", "").strip()
+    if not name:
+        return False
+    # Some reporters count loading a file as a successful case. Older reports
+    # omit the file attribute and use its path as the case name.
+    source = case.get("file")
+    if source:
+        parts = Path(name).parts
+        return bool(parts) and Path(source).parts[-len(parts) :] != parts
+    candidate = Path(name)
+    try:
+        return (
+            not (cwd / candidate).resolve().is_relative_to(cwd)
+            or not (cwd / candidate).is_file()
+        )
+    except (OSError, ValueError):
+        return True
+
+
+def junit_report(path, check, cwd):
     if not path.is_file():
         raise ValueError("missing or invalid JUnit report: no report file")
     try:
@@ -122,8 +143,15 @@ def junit_report(path, check):
     suite_case_count = 0
     while suites:
         suite = suites.pop()
+        direct = suite.findall("testcase")
         if suite.tag == "testsuite":
-            suite_case_count += len(suite.findall("testcase"))
+            suite_case_count += len(direct)
+        elif suite is tree and check.get("named_root_cases"):
+            if not all(named_root_case(case, cwd) for case in direct):
+                raise ValueError(
+                    "JUnit reported a file or unnamed case. Register a named behavioral test."
+                )
+            suite_case_count += len(direct)
         suites.extend(suite.findall("testsuite"))
         suites.extend(suite.findall("testsuites"))
     if suite_case_count != len(cases):
@@ -206,6 +234,19 @@ def coverage_report(report, source_root, root, changes):
 
 
 def command(check, root, changed=None, *, env=None):
+    if "declaration" in check:
+        guard = check["declaration"]
+        data = json.loads(
+            inside(root, guard["file"]).read_text(encoding="utf-8"),
+            object_pairs_hook=unique_keys,
+        )
+        for key in guard["keys"]:
+            data = data.get(key) if isinstance(data, dict) else None
+        if data != guard["value"]:
+            return {
+                "status": "failed",
+                "detail": f"Changed declaration in {guard['file']} at {guard['keys']}; review the command before updating the policy",
+            }
     cwd = inside(root, check.get("cwd", "."))
     with tempfile.TemporaryDirectory(prefix="repo-quality-") as tmp:
         report = Path(tmp) / "report.xml"
@@ -218,13 +259,13 @@ def command(check, root, changed=None, *, env=None):
         result = execute(argv, cwd, check.get("timeout", 300), env=env)
         if result["status"] == "passed" and check["kind"] == "junit":
             try:
-                result["tests"] = junit_report(report, check)
+                result["tests"] = junit_report(report, check, cwd)
                 result["detail"] = f"{result['tests']} test case(s) passed"
             except ValueError as e:
                 result.update(status="failed", detail=str(e))
         elif result["status"] == "failed" and check["kind"] == "junit":
             try:
-                junit_report(report, check)
+                junit_report(report, check, cwd)
             except ValueError as e:
                 result["detail"] += f"; {e}"
         if result["status"] == "passed" and check["kind"] == "coverage":

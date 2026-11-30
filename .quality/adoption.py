@@ -4,6 +4,11 @@ import re
 
 from workflows import MANAGERS
 
+TEST_REPORT_ARGS = {
+    "vitest run": ["--reporter=junit", "--outputFile={junit}"],
+    "node --test": ["--test-reporter=junit", "--test-reporter-destination={junit}"],
+}
+
 
 def recognized_script(name, chain):
     if not chain:
@@ -14,11 +19,13 @@ def recognized_script(name, chain):
     }
     if any(stage not in preparatory.get(name, ()) for stage in chain[:-1]):
         return False
+    if name == "typecheck" or (name == "build" and chain[-1].split()[0] == "tsc"):
+        # Only select invocations whose compiler operation is known. Listing files,
+        # printing configuration and unchecked flags require a maintainer decision.
+        return chain[-1] == "tsc --noEmit" or (name == "build" and chain[-1] == "tsc")
     # Require a recognizable verification operation, including its final stage.
     patterns = {
         "lint": r"(?:eslint\b(?!.*--(?:help|version|print-config)\b)|prettier\s+--check\b)",
-        "typecheck": r"tsc\b(?=.*--noEmit\b)",
-        "test": r"(?:vitest\s+run|jest|node\s+--test)\b",
         "build": r"(?:next\s+build|tsc|node\s+--check)\b",
     }
     return re.match(patterns[name], chain[-1]) and not re.search(
@@ -32,9 +39,6 @@ def scopes(root, cwd, name):
     directories = {"src", "test", "tests"}
     if name == "pytest":
         extensions = {".py", ".pyi"}
-    elif name == "cargo-test":
-        extensions = {".rs"}
-        directories.update({"examples", "benches"})
     return sorted(
         p.relative_to(root).as_posix()
         for p in directory.iterdir()
@@ -57,6 +61,8 @@ def local_choice(check, aggregate):
             "existing-ci",
             "preserve the CI step's prerequisites or execution conditions",
         )
+    if check["kind"] == "metrics":
+        return "required", "project declares a function measurement producer"
     if aggregate:
         if check is aggregate:
             return "required", "root verification target"
@@ -67,7 +73,10 @@ def local_choice(check, aggregate):
             "root make check selected; review scope before adding another suite",
         )
     if words[:2] == ["cargo", "test"]:
-        return "required", "Cargo suite declared in pull-request CI"
+        return (
+            "existing-ci",
+            "preserve the Cargo suite in CI; provide executed-case evidence to adopt it as a test gate",
+        )
     if words[0] in MANAGERS:
         name = words[-1]
         if name == "build" and check["ci_steps"]:
@@ -77,9 +86,20 @@ def local_choice(check, aggregate):
             )
         if name not in {"lint", "typecheck", "build", "test"}:
             return "review", "dedicated script; review scope and prerequisites"
+        if name == "test":
+            if (
+                words[0] == "npm"
+                and len(check.get("tool_chain", [])) == 1
+                and check["tool_chain"][0] in TEST_REPORT_ARGS
+            ):
+                return "required", "test command supports a fresh executed-case report"
+            return (
+                "review-required",
+                "supply an executed-case report before adopting this test command",
+            )
         if not recognized_script(name, check.get("tool_chain")):
             return (
-                "review",
+                "review-required" if name == "typecheck" else "review",
                 "could not identify a verification operation for this script",
             )
         return "required", "standard package check with a recognized tool command"
@@ -108,7 +128,7 @@ def adoption(root, inventory):
     used = set()
     npm_setup = set()
 
-    def entry(cwd, name, argv):
+    def check_id(cwd, name):
         prefix = (
             "" if cwd == "." else re.sub(r"[^A-Za-z0-9]+", "-", cwd).strip("-") + "."
         )
@@ -119,7 +139,10 @@ def adoption(root, inventory):
             index += 1
             key = f"{base}-{index}"
         used.add(key)
-        spec = {"id": key, "kind": "command", "argv": argv}
+        return key
+
+    def entry(cwd, name, argv):
+        spec = {"id": check_id(cwd, name), "kind": "command", "argv": argv}
         if cwd != ".":
             spec["cwd"] = cwd
         return spec
@@ -131,18 +154,37 @@ def adoption(root, inventory):
                 "source": check["source"],
                 "cwd": check["cwd"],
                 "command": check["command"],
-                "decision": action,
+                "decision": "review" if action == "review-required" else action,
                 "reason": reason,
                 "ci_steps": check["ci_steps"],
                 "prerequisites": check["prerequisites"],
                 "excludes": check.get("excludes", []),
             }
         )
+        if action == "review-required":
+            name = check["command"].split()[-1]
+            policy["checks"].append(
+                {
+                    "id": check_id(check["cwd"], "review-" + name),
+                    "kind": "review-required",
+                    "reason": f"{check['source']} ({check['command']}): {reason}. Replace this entry with a verified check or explicitly remove it after review.",
+                }
+            )
         if action not in {"required", "bootstrap"}:
             continue
         cwd = check["cwd"]
         argv = check["command"].split()
-        name = "cargo-test" if argv[:2] == ["cargo", "test"] else argv[-1]
+        if check["kind"] == "metrics":
+            policy["checks"].append(
+                {
+                    "id": check_id(cwd, "function-maintainability"),
+                    "kind": "metrics",
+                    "argv": argv,
+                    "limits": {"lines": 120, "parameters": 8},
+                }
+            )
+            continue
+        name = argv[-1]
         if "npm ci" in check["prerequisites"] and cwd not in npm_setup:
             policy["bootstrap"].append(entry(cwd, "node-dependencies", ["npm", "ci"]))
             npm_setup.add(cwd)
@@ -152,11 +194,18 @@ def adoption(root, inventory):
                 spec["argv"] = ["{python}", "-m", "pytest"]
             spec["kind"] = "junit"
             spec["argv"].append("--junitxml={junit}")
-        elif argv == ["npm", "run", "test"] and check.get("tool_chain") == [
-            "vitest run"
-        ]:
+        elif argv == ["npm", "run", "test"]:
             spec["kind"] = "junit"
-            spec["argv"].extend(["--", "--reporter=junit", "--outputFile={junit}"])
+            script = check["tool_chain"][0]
+            spec["argv"].extend(["--", *TEST_REPORT_ARGS[script]])
+            if script == "node --test":
+                spec["named_root_cases"] = True
+        elif name in {"typecheck", "build"} and check.get("script_body"):
+            spec["declaration"] = {
+                "file": check["source"],
+                "keys": ["scripts", name],
+                "value": check["script_body"],
+            }
         if action == "required" and argv[0] != "make":
             paths = scopes(root, cwd, name)
             if paths:

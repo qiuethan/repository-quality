@@ -80,6 +80,171 @@ class InstalledPolicy(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
+    def test_installed_metric_limits_reject_growth_and_missing_evidence(self):
+        for name, producer in [
+            ("sh", ["sh", "-c", 'cat counts.json > "$1"', "_", "{metrics}"]),
+            (
+                "python",
+                [
+                    "{python}",
+                    "-c",
+                    "import shutil,sys;shutil.copyfile('counts.json',sys.argv[1])",
+                    "{metrics}",
+                ],
+            ),
+        ]:
+            with self.subTest(tool=name), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                rule = {
+                    "id": "maintainability",
+                    "kind": "metrics",
+                    "argv": producer,
+                    "limits": {"lines": 100, "parameters": 8},
+                    "baseline": {"legacy": {"lines": 120}},
+                }
+                (repo / "rule.json").write_text(json.dumps(rule))
+                self.cli(
+                    repo, "init", str(repo), "--add-check", str(repo / "rule.json")
+                )
+                for counts, code, detail in [
+                    ({"legacy": {"lines": 120, "parameters": 3}}, 0, "legacy"),
+                    ({"legacy": {"lines": 121, "parameters": 3}}, 1, "121"),
+                    (
+                        {
+                            "legacy": {"lines": 120, "parameters": 3},
+                            "new": {"lines": 1, "parameters": 9},
+                        },
+                        1,
+                        "new",
+                    ),
+                    ({"legacy": {"lines": 120}}, 1, "parameters"),
+                    (
+                        {"legacy": {"lines": 119, "parameters": 3}},
+                        1,
+                        "lower the lines allowance",
+                    ),
+                    ({"other": {"lines": 3, "parameters": 0}}, 1, "absent"),
+                    ({}, 1, "empty"),
+                ]:
+                    (repo / "counts.json").write_text(json.dumps(counts))
+                    item = self.cli(repo, "verify", code=code)["checks"][0]
+                    self.assertIn(detail, item["detail"])
+                (repo / "counts.json").unlink()
+                self.assertEqual(self.cli(repo, "verify", code=1)["status"], "failed")
+
+    def test_installer_discovers_the_project_metrics_producer(self):
+        for program in [
+            '#!/bin/sh\ncat readings > "$1"\n',
+            '#!/usr/bin/env python3\nimport shutil,sys\nshutil.copyfile("readings",sys.argv[1])\n',
+        ]:
+            with (
+                self.subTest(tool=program.splitlines()[0]),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                repo = Path(tmp)
+                adapter = repo / "checks/measure-functions"
+                adapter.parent.mkdir()
+                adapter.write_text(program)
+                adapter.chmod(0o755)
+                plan = self.cli(repo, "init", str(repo), "--dry-run")
+                self.assertEqual(
+                    [c["id"] for c in plan["policy"]["checks"]],
+                    ["function-maintainability"],
+                )
+                self.cli(repo, "init", str(repo))
+                for value, expected in [(121, 1), (120, 0)]:
+                    (repo / "readings").write_text(
+                        json.dumps({"cart::price": {"lines": value, "parameters": 2}})
+                    )
+                    self.assertEqual(
+                        self.cli(repo, "verify", code=expected)["checks"][0][
+                            "measured"
+                        ],
+                        1,
+                    )
+                (repo / "readings").unlink()
+                self.assertEqual(self.cli(repo, "verify", code=1)["status"], "failed")
+                self.assertEqual(self.cli(repo, "init", str(repo))["files"], [])
+
+    def test_success_without_a_fresh_metrics_report_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            rule = {
+                "id": "size",
+                "kind": "metrics",
+                "limits": {"lines": 120},
+                "argv": ["{python}", "-c", "pass", "{metrics}"],
+            }
+            (repo / "rule.json").write_text(json.dumps(rule))
+            self.cli(repo, "init", str(repo), "--add-check", str(repo / "rule.json"))
+            item = self.cli(repo, "verify", code=1)["checks"][0]
+            self.assertIn("missing fresh metrics report", item["detail"])
+
+    def project_check(self, repo, expected):
+        result = subprocess.run(
+            [sys.executable, ROOT / "quality", "--project", repo, "verify", "--json"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return json.loads(result.stdout)["checks"][0]
+
+    def test_self_policy_catches_javascript_function_growth(self):
+        own_policy = json.loads((ROOT / "quality.json").read_text())
+        check = next(
+            c
+            for c in own_policy["checks"]
+            if c["id"] == "adapter-function-maintainability"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "tests/typescript").mkdir(parents=True)
+            (repo / "tests/typescript/node_modules").symlink_to(
+                ROOT / "tests/typescript/node_modules", target_is_directory=True
+            )
+            (repo / ".quality").mkdir()
+            src = repo / ".quality/adapter.cjs"
+            (repo / "quality.json").write_text(
+                json.dumps({"version": 1, "checks": [check]})
+            )
+            src.write_text(
+                "function price(a,b,c,d,e,f,g,h,i) {\n" + "  ;\n" * 120 + "}\n"
+            )
+            output = self.project_check(repo, 1)["output"]
+            self.assertIn("max-params", output)
+            self.assertIn("max-lines-per-function", output)
+            src.write_text("function price(items) { return items.length; }\n")
+            self.assertEqual(self.project_check(repo, 0)["status"], "passed")
+
+    def test_self_policy_catches_oversized_functions_in_project_sources(self):
+        own_policy = json.loads((ROOT / "quality.json").read_text())
+        check = next(
+            c for c in own_policy["checks"] if c["id"] == "function-maintainability"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "scripts").mkdir()
+            shutil.copyfile(
+                ROOT / "scripts/measure_functions.py",
+                repo / "scripts/measure_functions.py",
+            )
+            src = repo / "scripts/example.py"
+            policy = {"version": 1, "checks": [dict(check, baseline={})]}
+            (repo / "quality.json").write_text(json.dumps(policy))
+
+            src.write_text("def price(a,b,c,d,e,f,g,h,i):\n" + "    pass\n" * 120)
+            issues = self.project_check(repo, 1)["violations"]
+            self.assertTrue(
+                any("price" in issue and "lines 121" in issue for issue in issues)
+            )
+            self.assertTrue(
+                any("price" in issue and "parameters 9" in issue for issue in issues)
+            )
+            src.write_text("def price(items):\n    return sum(items)\n")
+            self.assertEqual(self.project_check(repo, 0)["violations"], [])
+
     def test_readme_installs_the_same_policy_across_project_tools(self):
         fragment_text, (preview, apply) = self.readme_example()
         check = json.loads(fragment_text)

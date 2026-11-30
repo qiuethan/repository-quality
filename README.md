@@ -62,7 +62,7 @@ Preview and apply use the same inspection and installation plan. Review the comm
 
 The installer writes a launcher, source under `.quality/`, a project-owned `quality.json`, and a pointer in `AGENTS.md`. It adds the same command to an existing root Markdown README so contributors can find it from the project overview. In repositories with a pull request or merge-group workflow, the new policy runs locally and a maintainer controls integration with existing CI. The installer preserves a project-owned workflow at the proposed path and flags unreadable workflows for review. Otherwise it adds the included workflow. Commit the generated files so every contributor can run the same command. Repeat installation preserves existing instructions and policy, and reports conflicting runner files before writing.
 
-Selection starts with a root `make check` when the inspected recipes qualify. Otherwise it considers standard package scripts, supported pytest setups, and literal `cargo test` commands declared in PR CI in a directory containing `Cargo.toml`. The Rust adapter preserves the CI arguments. Multiple variants, filtered or compile-only commands, and jobs that depend on CI environment or services require review. Fixers, recognized failure-masking commands, opaque package wrappers, and specialized suites are presented for review. Guarded CI builds keep their original setup. A maintainer should review the scope of each selected command and supply project-specific paths for `verify --base`, especially for Make aggregates and Rust workspace members. Static inspection can identify visible conventions and hazards. A known-bad change is needed to establish what a gate actually catches.
+Selection starts with a root `make check` when the inspected recipes qualify. Otherwise the installer considers standard package scripts and supported pytest setups. For npm scripts that run exactly `node --test` or `vitest run`, and for pytest, the installed gate requires a fresh report with executed cases. Other package test commands need a maintainer to select an evidence producer. PR CI keeps its declared Cargo suites and guarded builds. Recognized package compiler and build scripts record the inspected declaration in policy. Changing it requires review. Informational or unrecognized typecheck invocations produce a blocking review entry. Explicit project policies and aggregate Make targets keep their own evidence contract. A known-bad change establishes what each gate actually catches.
 
 An empty policy fails verification. Supply an explicit policy with `--config path/to/quality.json` to install your own selection. An existing policy takes precedence over inferred candidates.
 
@@ -237,7 +237,7 @@ The bundled `.quality/vendor/pyyaml.zip` contains unmodified pure-Python sources
 
 Run `./quality verify --base origin/main` to compare the current checkout with its common ancestor with the target branch. Use `--base HEAD` for local edits. The comparison includes staged, unstaged, and nonignored untracked files under the directory containing `quality.json`. Renames appear as a deletion and an addition. All required checks run. The included workflow fetches history and puts the report in the GitHub Actions job summary for pull requests and merge groups. The summary lists the changed file count for each anti-pattern check, including checks that selected zero files. [Ten-PR calibration](docs/pilots/anti-pattern-calibration.md)
 
-The report lists each changed path, the applicable checks, their results, and any measured line coverage. A new or modified file with a recognized source extension and no mapped check fails PR verification. Unmapped documentation, other extensions, deletions, and changes to the managed verifier files are listed for inspection. Removed or edited required checks, deleted conventional test files, removed Python test functions, and added Python skip decorators also appear for review. Review findings are advisory. Configure owner review in GitHub when a human decision should be required.
+The report lists each changed path, the applicable checks, their results, and any measured line coverage. New or modified files with unfamiliar suffixes also need a mapped check. Common document, data and asset formats, extensionless paths, deletions, and managed verifier files are listed for inspection. Use the top-level `non_source_paths` array to classify additional literal files or directories, such as a binary fixture directory. Changes to these exclusions appear in the review report. Removed or edited required checks, deleted conventional test files, removed Python test functions, and added Python skip decorators also appear for review. Review findings are advisory. Configure owner review in GitHub when a human decision should be required.
 
 If Git cannot resolve the requested base or find a common ancestor, the verifier still runs every required check. It returns exit 2 and reports the comparison as unavailable. The test results are usable for diagnosis. Changed-file and changed-line evidence require a valid base.
 
@@ -286,6 +286,8 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 | `command` | The exact argument list starts and exits zero before its timeout. Use this for compilers, format checks, and tools with reliable exit codes. A command alone cannot detect a test runner that reports success after skipping its tests. |
 | `stdout` | The command exits zero and prints the exact nonempty UTF-8 value in `expected`, including any final newline. Stderr is kept for diagnostics. A missing value or a mismatch fails the check. |
 | `junit` | The command exits zero and writes a fresh JUnit XML file to `{junit}`. It must contain at least `minimum_tests` cases (default 1), with matching declared totals and zero skips, failures, or errors. |
+| `metrics` | A project analyzer writes fresh measurements for named subjects. New violations, growth beyond a reviewed allowance, and missing reports fail the check. |
+| `review-required` | Always blocks until the owner resolves the installer’s recorded decision in policy. |
 | `coverage` | The command exits zero and writes a parseable Cobertura XML file to `{coverage}`. With `--base`, every reported changed executable line in scope must have run. |
 | `artifact` | `path` names a nonempty regular file. Set `sha256` to require the exact approved bytes. A checkpoint presence check alone says nothing about model accuracy. |
 | `imports` | The scanner finds files in `source` and rejects static imports into any `forbid` path. Both scanners can allow specific existing imports through a reviewed baseline. Missing paths, empty source coverage, syntax errors, and unsupported languages fail the check. |
@@ -302,6 +304,26 @@ Choose a stable, public observation with the project owner. For example, a proje
 ```
 
 For `imports`, `root` defaults to the repository. Python projects should set it to the import root (for example, `src` in a src layout). The scanner reads imports with the Python AST, including relative imports. TypeScript reads the `tsconfig.json` in `root` and resolves literal imports, re-exports, type imports, and literal dynamic imports and `require` calls. JS source covered by that config can also be checked. Computed imports, runtime module loading, and other languages require separate checks. Configure independent TypeScript projects individually.
+
+### Enforce maintainability limits in a legacy repository
+
+Choose a project analyzer that enumerates the functions or modules you want to measure. It can use any language. Have it write one JSON object to the supplied output path, with a stable subject name and all configured measurements for every subject. For example, `{"src/cart::total":{"lines":42,"parameters":2}}` reports one function. Empty reports, missing measurements and duplicate keys fail verification.
+
+On a fresh policy, `./quality init` automatically registers an existing project executable named `checks/measure-functions`. It receives the output path as its one argument. The proposed limits are 120 physical lines and eight parameters per function. Review the scope and limits in `init --dry-run`. The analyzer first runs at verification time.
+
+To add a check to an existing policy or configure a different command or limits, save the following rule as `function-size.json` and run `./quality init /path/to/project --add-check function-size.json`. Supply the analyzer at `checks/measure-functions` in that project.
+
+```json
+{
+  "id": "function-size",
+  "kind": "metrics",
+  "argv": ["./checks/measure-functions", "{metrics}"],
+  "limits": {"lines": 120, "parameters": 8},
+  "baseline": {"src/cart::legacy_total": {"lines": 142}}
+}
+```
+
+Choose limits with the project owner. An allowance applies to one named subject and measurement. A 143-line `legacy_total` fails. If it shrinks to 135 lines, lower its allowance in the same change. Remove the allowance once the function meets the limit or is deleted. Run `./quality check function-size` for the measurements. The full `verify` command runs the same check. Repositories without a configured producer see the gap during installation.
 
 ### Adopt an import boundary in a legacy project
 
