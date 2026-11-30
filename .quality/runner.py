@@ -43,7 +43,13 @@ FIELDS = {
     "comment-review": {"cwd", "filenames", "prefixes", "mode"},
     "command": {"argv", "cwd", "timeout", "applies_to"},
     "stdout": {"argv", "expected", "cwd", "timeout", "applies_to"},
-    "suite-registration": {"cwd", "files", "suite_argv", "applies_to"},
+    "suite-registration": {
+        "cwd",
+        "files",
+        "suite_argv",
+        "include_ignored",
+        "applies_to",
+    },
     "junit": {
         "argv",
         "fixture",
@@ -191,6 +197,8 @@ def validate(raw, root, allow_empty=False):
                 raise ValueError(f"{name}: specify line comment prefixes")
         elif kind == "suite-registration":
             inside(root, c.get("cwd", "."))
+            if not isinstance(c.get("include_ignored", False), bool):
+                raise ValueError(f"{name}: include_ignored must be a boolean")
             files = c.get("files")
             if (
                 not isinstance(files, str)

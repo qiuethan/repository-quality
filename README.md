@@ -35,11 +35,15 @@ Each independent check has one stable ID. Use an ID from the project's own list.
 
 The aggregate attempts every check after an ordinary failure. It requires one result per declared ID and a pass from every required check. Advisory warnings are allowed. A check that calls this project's verifier recursively fails with a diagnostic. Each repository keeps its native tools and can add its own checks through `init --add-check`.
 
-To enforce one check per suite, install a `suite-registration` rule. Choose the file pattern and the exact command your project uses to run one suite. The rule compares policy entries with files on disk and fails on missing registrations, duplicates, or an empty match. `{suite}` is one argument containing the file path relative to the rule's working directory. Only checks in that same working directory count. This example registers the rule for shell suites.
+To enforce one check per suite, install a `suite-registration` rule. Choose the file pattern and the exact command your project uses to run one suite. In a Git checkout the rule selects tracked files and new, nonignored files. Set `"include_ignored": true` to include generated or dependency suites that Git ignores. Outside a Git checkout the rule selects matching files on disk. Missing registrations, duplicates and an empty selection fail the check.
+
+Place `{suite}` at the argument that names the file. Within the rule's working directory, paths such as `tests/a.sh` and `./tests/a.sh` identify the same suite. The executable and other arguments must match the template exactly. This example registers the rule for shell suites.
 
 ```json
 {"id": "independent-shell-suites", "kind": "suite-registration", "files": "tests/*.sh", "suite_argv": ["sh", "{suite}"]}
 ```
+
+Registration checks how suites are wired. In this repository each suite also runs through `scripts/run_test_suite.py`, which loads the named unittest module, runs its tests, and emits the expected stdout only after at least one test ran with no failures or skips. Other repositories choose their own test runner and evidence.
 
 ## Adopt it in a repository
 
