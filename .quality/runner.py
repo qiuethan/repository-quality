@@ -2,12 +2,14 @@ import argparse
 import hashlib
 import html
 import json
+import os
 import re
 import shlex
 import subprocess
 import sys
 import time
 from pathlib import Path
+from contextlib import contextmanager, nullcontext
 
 from boundaries import imports, validate_baseline
 from changes import (
@@ -20,7 +22,15 @@ from changes import (
     render,
     tracked_state,
 )
-from checks import artifact, command, inside, junit, stdout_check, unique_keys
+from checks import (
+    artifact,
+    command,
+    inside,
+    junit,
+    stdout_check,
+    suite_registration,
+    unique_keys,
+)
 from comment_review import review_comments
 from feedback import reruns
 from pattern_catalog import RULES
@@ -33,6 +43,13 @@ FIELDS = {
     "comment-review": {"cwd", "filenames", "prefixes", "mode"},
     "command": {"argv", "cwd", "timeout", "applies_to"},
     "stdout": {"argv", "expected", "cwd", "timeout", "applies_to"},
+    "suite-registration": {
+        "cwd",
+        "files",
+        "suite_argv",
+        "include_ignored",
+        "applies_to",
+    },
     "junit": {
         "argv",
         "fixture",
@@ -178,6 +195,26 @@ def validate(raw, root, allow_empty=False):
                 not p.strip() or "\n" in p or "\r" in p for p in c["prefixes"]
             ):
                 raise ValueError(f"{name}: specify line comment prefixes")
+        elif kind == "suite-registration":
+            inside(root, c.get("cwd", "."))
+            if not isinstance(c.get("include_ignored", False), bool):
+                raise ValueError(f"{name}: include_ignored must be a boolean")
+            files = c.get("files")
+            if (
+                not isinstance(files, str)
+                or not files
+                or files == "."
+                or Path(files).is_absolute()
+                or ".." in Path(files).parts
+            ):
+                raise ValueError(
+                    f"{name}: files must be a project-relative suite pattern"
+                )
+            if (
+                not strings(c.get("suite_argv"))
+                or c["suite_argv"].count("{suite}") != 1
+            ):
+                raise ValueError(f"{name}: suite_argv needs one {{suite}} argument")
         elif kind == "regression":
             relative_path(c.get("case"))
             inside(root, c["case"])
@@ -244,6 +281,107 @@ def git_state(root):
         return None, None
 
 
+def list_checks(root, json_output):
+    policy = validate(
+        (root / "quality.json").read_text(encoding="utf-8"), root, allow_empty=True
+    )
+    items = [
+        {"id": c["id"], "kind": c["kind"], "role": check_role(c)}
+        for c in policy["checks"]
+    ]
+    if json_output:
+        print(json.dumps({"version": 1, "phase": "checks", "checks": items}))
+    else:
+        if not items:
+            print("No verification checks configured in quality.json.")
+        for item in items:
+            print(f"{item['id']}  {item['role']}  {item['kind']}")
+
+
+def check_role(check):
+    return "advisory" if check.get("mode") == "review" else "required"
+
+
+def checks_passed(checks, results):
+    if [c["id"] for c in checks] != [r.get("id") for r in results]:
+        return False
+    return all(
+        r.get("status") == "passed"
+        or (r.get("status") == "warning" and c.get("mode") == "review")
+        for c, r in zip(checks, results)
+    )
+
+
+@contextmanager
+def independent_run(root):
+    # Descendants inherit this marker. Each checkout has its own key so a monorepo
+    # can verify another project and verifier tests can install disposable projects.
+    key = "_REPOSITORY_QUALITY_RUNNING_" + hashlib.sha256(os.fsencode(root)).hexdigest()
+    if key in os.environ:
+        raise ValueError(
+            "a policy check must run independently; do not call quality check or verify again in the same project"
+        )
+    os.environ[key] = "1"
+    try:
+        yield
+    finally:
+        del os.environ[key]
+
+
+def run_check(
+    root,
+    check,
+    phase,
+    policy_checks,
+    changes,
+    ranges,
+    lint_ranges,
+    renames,
+    comparison_error,
+):
+    start = time.monotonic()
+    try:
+        if check["kind"] == "suite-registration":
+            result = suite_registration(check, root, policy_checks)
+        elif check["kind"] == "anti-pattern":
+            result = evaluate(
+                root, check, changes, lint_ranges, renames, comparison_error
+            )
+        elif check["kind"] == "comment-review":
+            result = review_comments(root, check, changes, renames, comparison_error)
+        elif check["kind"] == "coverage":
+            scoped = {p: lines for p, lines in ranges.items() if applies(check, p)}
+            result = command(check, root, scoped)
+        else:
+            result = RUN[check["kind"]](check, root)
+    except (OSError, ValueError, SyntaxError) as e:
+        result = {"status": "error", "detail": str(e)}
+    except Exception as e:
+        # A broken evaluator is still one check outcome. Later checks must run.
+        result = {"status": "error", "detail": f"{type(e).__name__}: {e}"}
+    if (
+        phase != "bootstrap"
+        and check["kind"] in {"command", "junit"}
+        and result["status"] == "failed"
+        and result.get("output")
+    ):
+        try:
+            suggestions = reruns(root, check, result["output"])
+        except (OSError, ValueError, RuntimeError):
+            suggestions = []
+        if suggestions:
+            result["reruns"] = suggestions
+    result.update(
+        id=check["id"],
+        kind=check["kind"],
+        duration_ms=round((time.monotonic() - start) * 1000),
+    )
+    result["role"] = check_role(check)
+    if "argv" in check:
+        result.update(argv=check["argv"], cwd=check.get("cwd", "."))
+    return result
+
+
 def verify(
     root,
     runner_sha256,
@@ -252,11 +390,19 @@ def verify(
     base=None,
     summary_path=None,
     check_writes=False,
+    check_id=None,
 ):
     if summary_path and base is None:
         raise ValueError("--summary requires --base")
     raw = (root / "quality.json").read_bytes()
     policy = validate(raw.decode("utf-8"), root)
+    selected = policy.get("bootstrap", []) if phase == "bootstrap" else policy["checks"]
+    if phase == "check":
+        selected = [c for c in selected if c["id"] == check_id]
+        if not selected:
+            raise ValueError(
+                f"unknown verification check {check_id!r}; run ./quality checks for the available IDs"
+            )
     head, dirty = git_state(root)
     report = {
         "version": 1,
@@ -271,7 +417,6 @@ def verify(
         "status": "passed",
         "checks": [],
     }
-    selected = policy["checks"] if phase == "verify" else policy.get("bootstrap", [])
     before = tracked_state(root) if check_writes else None
     changes, ranges = None, {}
     comparison_error = None
@@ -292,48 +437,21 @@ def verify(
     for check in selected:
         if not json_output:
             print(f"Running {check['id']} …", flush=True)
-        start = time.monotonic()
-        try:
-            if check["kind"] == "anti-pattern":
-                result = evaluate(
-                    root, check, changes, lint_ranges, renames, comparison_error
-                )
-            elif check["kind"] == "comment-review":
-                result = review_comments(
-                    root, check, changes, renames, comparison_error
-                )
-            elif check["kind"] == "coverage":
-                scoped = {p: lines for p, lines in ranges.items() if applies(check, p)}
-                result = command(check, root, scoped)
-            else:
-                result = RUN[check["kind"]](check, root)
-        except (OSError, ValueError, SyntaxError) as e:
-            result = {"status": "error", "detail": str(e)}
-        if (
-            phase == "verify"
-            and check["kind"] in {"command", "junit"}
-            and result["status"] == "failed"
-            and result.get("output")
-        ):
-            try:
-                suggestions = reruns(root, check, result["output"])
-            except (OSError, ValueError, RuntimeError):
-                suggestions = []
-            if suggestions:
-                result["reruns"] = suggestions
-        result.update(
-            id=check["id"],
-            kind=check["kind"],
-            duration_ms=round((time.monotonic() - start) * 1000),
+        result = run_check(
+            root,
+            check,
+            phase,
+            policy["checks"],
+            changes,
+            ranges,
+            lint_ranges,
+            renames,
+            comparison_error,
         )
-        if "argv" in check:
-            result.update(argv=check["argv"], cwd=check.get("cwd", "."))
         report["checks"].append(result)
-        if result["status"] not in {"passed", "warning"}:
-            report["status"] = "failed"
         if not json_output:
             print(f"  {result['status'].upper()}: {result['detail']}", flush=True)
-            if base is None:
+            if base is None or phase == "check":
                 for finding in result.get("findings", []):
                     print("  " + finding_line(finding), flush=True)
             if result.get("output") and result["status"] != "passed":
@@ -354,6 +472,8 @@ def verify(
                     + ", ".join(c["id"] for c in report["not_run"])
                 )
             break
+    if not checks_passed(selected, report["checks"]):
+        report["status"] = "failed"
     write_finding = ""
     if check_writes:
         try:
@@ -381,8 +501,12 @@ def verify(
                 detail=comparison_error,
                 changes={"status": "unavailable", "requested_base": base},
             )
-            summary = f"{comparison_error}\nRan the full policy. Change and changed-line coverage evidence is unavailable."
+            scope = "the full policy" if phase == "verify" else f"check {check_id}"
+            summary = f"{comparison_error}\nRan {scope}. Change and changed-line coverage evidence is unavailable."
             summary = "\n".join([summary, *check_diagnostics(report["checks"])])
+        elif phase == "check":
+            report["comparison_base"] = changes["base"]
+            summary = f"Compared with {changes['base'][:12]}."
         else:
             associate(changes, selected, report["checks"])
             report["changes"] = changes
@@ -401,6 +525,18 @@ def verify(
                 f"Runner SHA-256 {provenance['runner_sha256']}\n"
             )
             with summary_path.open("a", encoding="utf-8") as f:
+                f.write("| Check | Result | Role |\n| --- | --- | --- |\n")
+                remaining = 100000
+                for item in report["checks"]:
+                    row = f"| `{item['id']}` | {item['status']} | {item['role']} |\n"
+                    if len(row) > remaining:
+                        f.write(
+                            "| Additional results available with `verify --json` | | |\n"
+                        )
+                        break
+                    f.write(row)
+                    remaining -= len(row)
+                f.write("\n")
                 # Keep user-controlled paths and check output out of Markdown syntax.
                 f.write(
                     "<pre>" + html.escape((identity + summary)[:100000]) + "</pre>\n"
@@ -408,9 +544,9 @@ def verify(
     if json_output:
         print(json.dumps(report, ensure_ascii=False))
     else:
-        advisory = [c for c in report["checks"] if c.get("mode") == "review"]
+        advisory = [c for c in report["checks"] if c["role"] == "advisory"]
         passed = sum(
-            c["status"] == "passed" and c.get("mode") != "review"
+            c["status"] == "passed" and c["role"] == "required"
             for c in report["checks"]
         )
         print(
@@ -420,7 +556,9 @@ def verify(
             print(
                 f"{sum(c['status'] == 'warning' for c in advisory)}/{len(advisory)} advisory checks need review."
             )
-        if base is not None:
+        if phase == "check":
+            print(f"Single check {check_id}: {report['status']}.")
+        elif base is not None:
             print(f"PR verification {report['status']}.")
         elif check_writes:
             print(f"Verification {report['status']}.")
@@ -447,12 +585,18 @@ def main(distribution):
         "--pin", dest="install_pin", help="require a specific runner SHA-256"
     )
     for name, help_text in (
-        ("verify", "run every required check"),
+        ("verify", "run the full verification policy"),
+        ("checks", "list individually runnable policy checks"),
+        ("check", "run one named verification check"),
         ("bootstrap", "prepare project dependencies"),
     ):
         action = sub.add_parser(name, help=help_text)
         action.add_argument("--json", action="store_true", help="emit a JSON report")
-        if name == "verify":
+        if name == "check":
+            action.add_argument(
+                "check_id", metavar="ID", help="ID listed by ./quality checks"
+            )
+        if name in {"verify", "check"}:
             action.add_argument(
                 "--check-writes",
                 action="store_true",
@@ -461,6 +605,7 @@ def main(distribution):
             action.add_argument(
                 "--base", help="compare this checkout with the merge base of a revision"
             )
+        if name == "verify":
             action.add_argument(
                 "--summary",
                 type=Path,
@@ -542,6 +687,9 @@ def main(distribution):
                 raise ValueError(
                     f"runner digest mismatch: expected {expected}, found {pin}"
                 )
+        if args.action == "checks":
+            list_checks(root, args.json)
+            return 0
         if args.action == "install-runtime":
             print(install_runtime(distribution, pin))
             return 0
@@ -586,15 +734,22 @@ def main(distribution):
                 enforcement_probe=args.enforcement_probe,
             )
             return 0
-        return verify(
-            root,
-            pin,
-            args.json,
-            args.action,
-            getattr(args, "base", None),
-            getattr(args, "summary", None),
-            getattr(args, "check_writes", False),
+        context = (
+            independent_run(root)
+            if args.action in {"check", "verify"}
+            else nullcontext()
         )
+        with context:
+            return verify(
+                root,
+                pin,
+                args.json,
+                args.action,
+                getattr(args, "base", None),
+                getattr(args, "summary", None),
+                getattr(args, "check_writes", False),
+                getattr(args, "check_id", None),
+            )
     except (OSError, ValueError, TypeError) as e:
         if getattr(args, "json", False):
             print(

@@ -1,5 +1,6 @@
 """Execution and evidence for required checks."""
 
+import glob
 import hashlib
 import os
 import signal
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from pathlib import Path
 
 
@@ -232,6 +234,79 @@ def command(check, root, changed=None, *, env=None):
             except (OSError, ET.ParseError, ValueError) as exc:
                 result.update(status="failed", detail=f"Coverage report: {exc}")
         return result
+
+
+def suite_files(cwd, pattern, include_ignored):
+    if not glob.has_magic(pattern) and (cwd / pattern).is_dir():
+        return []
+    if not os.environ.get("GIT_DIR") and not any(
+        (folder / ".git").exists() for folder in (cwd, *cwd.parents)
+    ):
+        return sorted(cwd.glob(pattern))
+    args = [
+        "git",
+        "-c",
+        "core.fsmonitor=false",
+        "ls-files",
+        "--cached",
+        "--others",
+        "-z",
+    ]
+    if not include_ignored:
+        args.append("--exclude-standard")
+    result = subprocess.run(
+        [*args, "--", f":(glob){pattern}"], cwd=cwd, capture_output=True, timeout=60
+    )
+    if result.returncode:
+        raise ValueError(
+            f"Could not list suite files: {os.fsdecode(result.stderr).strip()}"
+        )
+    return sorted(
+        {cwd / os.fsdecode(name) for name in result.stdout.split(b"\0") if name}
+    )
+
+
+def suite_registration(check, root, policy_checks):
+    cwd = inside(root, check.get("cwd", "."))
+    template = check["suite_argv"]
+    slot = template.index("{suite}")
+    commands = defaultdict(list)
+    for candidate in policy_checks:
+        argv = candidate.get("argv", [])
+        if (
+            len(argv) == len(template)
+            and argv[:slot] == template[:slot]
+            and argv[slot + 1 :] == template[slot + 1 :]
+            and inside(root, candidate.get("cwd", ".")) == cwd
+        ):
+            path = cwd / argv[slot]
+            if path.is_file():
+                commands[path.resolve()].append(candidate["id"])
+    registrations = {}
+    issues = []
+    for path in suite_files(cwd, check["files"], check.get("include_ignored", False)):
+        resolved = inside(root, str(path.relative_to(root)))
+        if path.is_file():
+            suite = path.relative_to(cwd).as_posix()
+            ids = commands.get(resolved, [])
+            registrations[suite] = ids
+            if len(ids) != 1:
+                issues.append(
+                    f"{suite}: "
+                    + (
+                        "registered by " + ", ".join(ids)
+                        if ids
+                        else "missing independent check"
+                    )
+                )
+    if not registrations:
+        issues.append(f"no suites matched {check['files']!r}")
+    return {
+        "status": "failed" if issues else "passed",
+        "detail": "; ".join(issues)
+        or f"{len(registrations)} suites each have one independent check",
+        "registrations": registrations,
+    }
 
 
 def stdout_check(check, root):

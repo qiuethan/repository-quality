@@ -78,7 +78,12 @@ def install_runtime(origin, pin):
     return destination
 
 
-GUIDE = "# Repository verification\n\nRun `./quality verify` before submitting a change. Required checks are listed in `quality.json`.\n"
+CHECK_GUIDANCE = "List independent checks with `./quality checks` and run one with `./quality check ID`. Give each responsibility its own ID in `quality.json`."
+GUIDE = (
+    "# Repository verification\n\nRun `./quality verify` before submitting a change. "
+    + CHECK_GUIDANCE
+    + "\n"
+)
 WORKFLOW = """name: Repository quality
 on:
   pull_request:
@@ -126,7 +131,9 @@ def create_file(path, data, executable=False):
 
 
 WORKFLOW_PATH = ".github/workflows/quality.yml"
-GUIDE_APPEND = b"\n\nRun `./quality verify` before submitting a change.\n"
+GUIDE_APPEND = (
+    "\n\nRun `./quality verify` before submitting a change. " + CHECK_GUIDANCE + "\n"
+).encode()
 
 
 def managed_path(target, name):

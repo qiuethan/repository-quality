@@ -435,6 +435,16 @@ count=$(cat observed.txt)
         self.write("cart.py", "def total(price, count):\n    return count * price\n")
         item = self.report(1)["checks"][1]
         self.assertEqual(item["coverage"]["cart.py"]["missed"], [2])
+        single = subprocess.run(
+            [self.repo / "quality", "check", "line-hits", "--base", "HEAD", "--json"],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(single.returncode, 1, single.stdout + single.stderr)
+        self.assertEqual(
+            json.loads(single.stdout)["checks"][0]["coverage"], item["coverage"]
+        )
         cov["argv"][-1] = xml.replace('number="2" hits="0"', 'number="2" hits="1"')
         self.policy([self.check, cov])
         self.assertEqual(self.report(0)["checks"][1]["coverage"]["cart.py"]["hit"], [2])
