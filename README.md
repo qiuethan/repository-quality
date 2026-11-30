@@ -167,6 +167,16 @@ The report points to an unchanged comment when the line immediately below it was
 
 The JSON field `ci.integration` distinguishes a proposed edit, a directly declared verifier, the installer-managed workflow, and cases needing review. A proposed edit includes the workflow file's SHA-256 so you can check that its step numbers still apply. Job or step conditions, tolerated failures, shell pipelines, split suites, or multiple matching jobs can require review. Trigger details describe the workflow's declared scope. GitHub ruleset enforcement requires separate confirmation.
 
+To read the live merge requirements for the default branch of the target checkout, run:
+
+```sh
+./quality init /path/to/project --dry-run --enforcement-probe github
+```
+
+The optional GitHub.com probe uses the target's `origin` and the signed-in `gh` account. It checks for the **Repository verification** status from GitHub Actions, an independent PR approval, code-owner review for owned paths, and fresh approval after new changes. It credits active rulesets whose bypass lists are visible and empty. Classic protection and unreadable settings can leave requirements unverified. Code ownership is matched against the PR's base branch. Inspect the actual PR for approvals and check results.
+
+For another host, pass the path to a trusted probe executable. The installer runs it in the target checkout, including during preview. On success it reads one JSON object from stdout with a `target` string and a `rules` object containing `verification`, `independent_review`, `code_owner_review`, and `fresh_approval`. Each value is `true` (required), `false` (missing), or `null` (unknown). The optional `detail` string explains limitations. JSON plans expose this evidence under `ci.integration.enforcement_evidence`. Ordinary installation stays offline. This report inspects settings and leaves their administration to the maintainer.
+
 On disposable website checkouts the proposed step failed on a real regression and passed on its fix. Misty's split jobs produced a review result. [Pilot results and reproduction](docs/pilots/historical-replay.md#ci-integration-preview)
 
 ## Inspect an existing checkout

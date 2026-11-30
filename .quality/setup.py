@@ -11,7 +11,7 @@ from pathlib import Path
 from adoption import adoption
 from checks import inside, unique_keys
 from inspection import inspect_repo
-from integration import integration_preview, render_integration
+from integration import integration_preview, probe_enforcement, render_integration
 from pattern_catalog import RULES, preview, render_preview
 from rule_packs import load_packs
 from thin import content_digest, runtime_store, validate_tag
@@ -41,6 +41,7 @@ FILES = (
     ".quality/adoption.py",
     ".quality/inspection.py",
     ".quality/integration.py",
+    ".quality/github_enforcement.py",
     ".quality/workflows.py",
     ".quality/vendor/pyyaml.zip",
     ".quality/vendor/PyYAML-LICENSE",
@@ -272,6 +273,7 @@ def install(
     thin=False,
     release=None,
     check_files=(),
+    enforcement_probe=None,
 ):
     target = target.resolve()
     inventory = inspect_repo(target)
@@ -389,6 +391,10 @@ def install(
     else:
         ci_action, reason = workflow_plan(target, inventory)
         integration = integration_preview(inventory, manifest, ci_action)
+    if enforcement_probe is not None:
+        evidence = probe_enforcement(target, enforcement_probe)
+        integration["enforcement_evidence"] = evidence
+        integration["hosted_enforcement"] = evidence["status"]
     if ci_action == "create":
         contents[WORKFLOW_PATH] = WORKFLOW.encode()
     guide = managed_path(target, "AGENTS.md")

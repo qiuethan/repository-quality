@@ -1,6 +1,65 @@
 """Preview a direct verifier step in an existing GitHub Actions job."""
 
+import json
 import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+from checks import unique_keys
+
+
+ENFORCEMENT_RULES = (
+    "verification",
+    "independent_review",
+    "code_owner_review",
+    "fresh_approval",
+)
+
+
+def probe_enforcement(target, probe):
+    argv = (
+        [sys.executable, str(Path(__file__).with_name("github_enforcement.py"))]
+        if probe == "github"
+        else [str(Path(probe).resolve())]
+    )
+    try:
+        run = subprocess.run(
+            argv, cwd=target, capture_output=True, text=True, timeout=45
+        )
+        if run.returncode:
+            return {
+                "status": "unverified",
+                "detail": f"Enforcement probe exited {run.returncode}.",
+            }
+        evidence = json.loads(run.stdout, object_pairs_hook=unique_keys)
+        if not isinstance(evidence, dict):
+            raise ValueError("expected a JSON object")
+        rules = evidence.get("rules")
+        if (
+            not isinstance(evidence.get("target"), str)
+            or not evidence["target"].strip()
+        ):
+            raise ValueError("missing host target")
+        if not isinstance(rules, dict) or set(rules) != set(ENFORCEMENT_RULES):
+            raise ValueError("missing or unexpected merge rule")
+        if any(
+            value is not None and type(value) is not bool for value in rules.values()
+        ):
+            raise ValueError("merge rule values must be true, false, or null")
+        if not isinstance(evidence.get("detail", ""), str):
+            raise ValueError("expected text detail")
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        return {"status": "unverified", "detail": str(exc)}
+    status = "confirmed" if all(rules.values()) else "unverified"
+    if False in rules.values():
+        status = "incomplete"
+    return {
+        "status": status,
+        "target": evidence["target"],
+        "rules": rules,
+        "detail": evidence.get("detail", ""),
+    }
 
 
 def command_key(cwd, argv):
@@ -194,7 +253,18 @@ def render_integration(plan):
         lines.append(
             "  Replay this step on a known regression and its fix before enabling it."
         )
-    lines.append(
-        "  Hosted enforcement unverified. Confirm a failing PR run and its required status in the branch rules."
-    )
+    if "enforcement_evidence" in plan:
+        evidence = plan["enforcement_evidence"]
+        lines.append(
+            f"  Hosted merge rules {evidence['status']} {evidence.get('target', '')}".rstrip()
+        )
+        for rule, value in evidence.get("rules", {}).items():
+            label = {True: "required", False: "missing", None: "unverified"}[value]
+            lines.append(f"    {rule}: {label}")
+        if evidence["detail"]:
+            lines.append("    " + evidence["detail"])
+    else:
+        lines.append(
+            "  Hosted enforcement unverified. Confirm a failing PR run and its required status in the branch rules."
+        )
     return lines
