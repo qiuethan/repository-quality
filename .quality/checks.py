@@ -94,6 +94,16 @@ def junit_report(path, minimum, required_cases=()):
     if tree.tag not in {"testsuite", "testsuites"}:
         raise ValueError("invalid JUnit root element")
     cases = list(tree.iter("testcase"))
+    suites = [tree]
+    suite_case_count = 0
+    while suites:
+        suite = suites.pop()
+        if suite.tag == "testsuite":
+            suite_case_count += len(suite.findall("testcase"))
+        suites.extend(suite.findall("testsuite"))
+        suites.extend(suite.findall("testsuites"))
+    if suite_case_count != len(cases):
+        raise ValueError("JUnit testcase outside the suite hierarchy")
     problems = [
         c.get("name", "(unnamed)")
         for c in cases

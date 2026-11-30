@@ -191,6 +191,26 @@ class InstalledPolicy(unittest.TestCase):
                         self.cli(repo, "verify", code=1)["checks"][0]["detail"],
                     )
 
+            named = '<testcase classname="permissions" name="ordinary-member-denied"/>'
+            unrelated = '<testsuite tests="1"><testcase name="other"/></testsuite>'
+            for misplaced in (
+                named,
+                f"<system-out><testsuite>{named}</testsuite></system-out>",
+            ):
+                with self.subTest(misplaced=misplaced):
+                    (repo / "fixture.xml").write_text(
+                        f"<testsuites>{unrelated}{misplaced}</testsuites>"
+                    )
+                    self.assertIn(
+                        "outside the suite hierarchy",
+                        self.cli(repo, "verify", code=1)["checks"][0]["detail"],
+                    )
+            (repo / "fixture.xml").write_text(
+                f'<testsuites tests="2">{unrelated}<testsuite tests="1">'
+                f"<testsuite>{named}</testsuite></testsuite></testsuites>"
+            )
+            self.assertEqual(self.cli(repo, "verify")["checks"][0]["tests"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
