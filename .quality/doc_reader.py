@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from reader_navigation import feature_href, link, section_markers, source_return_link
 from checks import inside
 from inspection import SKIP_DIRS
 from project_guide import build_guide, stamp
@@ -62,12 +63,12 @@ def title(name):
     return words[:1].upper() + words[1:] or name
 
 
-def link(name, symbol=None, feature=None):
-    args = {"feature": feature} if feature else {}
-    args["file"] = name
-    if symbol:
-        args["symbol"] = symbol
-    return "?" + escape(urlencode(args))
+def conditional_action(enclosing, action):
+    contexts = [part for part in enclosing if part != "Try the following"]
+    if contexts:
+        intro = ", ".join([contexts[0], *(c[:1].lower() + c[1:] for c in contexts[1:])])
+        action = intro + ", it " + action[:1].lower() + action[1:]
+    return action
 
 
 def behavior(item):
@@ -101,15 +102,19 @@ def behavior(item):
         for prefix, verb in verbs.items():
             if step.startswith(prefix):
                 action = verb + step[len(prefix) :]
-                contexts = [part for part in enclosing if part != "Try the following"]
-                if contexts:
-                    intro = ", ".join(
-                        [contexts[0], *(c[:1].lower() + c[1:] for c in contexts[1:])]
-                    )
-                    action = intro + ", it " + action[:1].lower() + action[1:]
+                action = conditional_action(enclosing, action)
                 facts.append((line, prefix.strip(), action))
                 break
     return facts
+
+
+def simple_alternative(steps, outcomes):
+    return (
+        [depth for _, depth, _ in steps] == [0, 1, 0]
+        and len(outcomes) == 2
+        and outcomes[0][2].startswith("If ")
+        and outcomes[1][2].startswith("Returns ")
+    )
 
 
 def synopsis(item, facts, members):
@@ -123,22 +128,15 @@ def synopsis(item, facts, members):
             + ", ".join(f"`{m['name'].rsplit('.', 1)[-1]}`" for m in members[:4])
             + (" and other members." if len(members) > 4 else ".")
         )
+    return outcome_summary(item, facts)
+
+
+def outcome_summary(item, facts):
     outcomes = [fact for fact in facts if fact[1] in {"Return", "Yield"}]
     if not outcomes:
         outcomes = facts
-    if (
-        len(outcomes) == 2
-        and outcomes[0][2].startswith("If ")
-        and outcomes[1][2].startswith("Returns ")
-    ):
-        steps = item["steps"]
-        if (
-            len(steps) == 3
-            and steps[0][1] == 0
-            and steps[1][1] == 1
-            and steps[2][1] == 0
-        ):
-            return outcomes[0][2] + " Otherwise, it returns " + outcomes[1][2][8:]
+    if simple_alternative(item["steps"], outcomes):
+        return outcomes[0][2] + " Otherwise, it returns " + outcomes[1][2][8:]
     if outcomes:
         return outcomes[0][2]
     for _, _, step in item["steps"]:
@@ -183,110 +181,149 @@ def source_detail(lines, start, end, label):
     return f'<details id="source"><summary>View source <small>{escape(label)}</small></summary><pre>{numbered}</pre></details>'
 
 
-def article(name, entries, source, symbol, narrative, model, feature):
-    lines = source.splitlines()
-    module = next((entry for entry in entries if entry["name"] == "<module>"), None)
-    selected = [entry for entry in entries if entry["name"] == symbol] if symbol else []
-    overview = symbol in (None, "<module>")
-    visible = declarations(entries)
+def observations(facts, lead):
+    parts = []
+    notes = [
+        fact
+        for fact in facts
+        if fact[2] not in lead
+        and not (fact[1] == "Return" and "Otherwise, it returns " + fact[2][8:] in lead)
+    ]
+    if notes:
+        parts.append('<section><h2>Behavior</h2><ul class="facts">')
+        for index, (line, _, text) in enumerate(notes):
+            if index == 4:
+                parts.append(
+                    f'</ul><details><summary>{len(notes) - 4} more observations</summary><ul class="facts">'
+                )
+            parts.append(
+                f'<li>{inline(text)} <a class="citation" href="#L{line}" aria-label="Go to source line {line}">L{line}</a></li>'
+            )
+        parts.append("</ul>" + ("</details>" if len(notes) > 4 else "") + "</section>")
+    return "".join(parts)
+
+
+def declaration_details(item, facts, lead, narrative):
+    parts = []
+    params = [f"<code>{escape(p)}</code>" for p in item.get("inputs", [])]
+    if params:
+        parts.append(
+            '<section><h2>Inputs</h2><p class="inputs">'
+            + " ".join(params)
+            + "</p></section>"
+        )
+    if not narrative:
+        parts.append(observations(facts, lead))
+        remaining_doc = item.get("doc", "").partition("\n\n")[2]
+        if remaining_doc:
+            parts.append("<section>" + paragraphs(remaining_doc) + "</section>")
+    return "".join(parts)
+
+
+def member_list(name, members, overview, feature):
+    heading = "Functions and declarations" if overview else "Members"
+    parts = [f'<section><h2>{heading}</h2><div class="contents">']
+    for child in members:
+        summary = synopsis(child, behavior(child), [])
+        parts.append(
+            f'<a href="{link(name, child["name"], feature)}"><strong>{escape(title(child["name"]))}</strong><code>{escape(child["name"])}</code></a>'
+        )
+        if summary:
+            parts.append("<p>" + inline(summary) + "</p>")
+    parts.append("</div></section>")
+    return "".join(parts)
+
+
+def source_language(name):
+    suffix = Path(name).suffix
+    if suffix in {".py", ".pyi"}:
+        return "Python"
+    if suffix in {".ts", ".mts", ".cts", ".tsx"}:
+        return "TypeScript"
+    if suffix in JS_EXTENSIONS:
+        return "JavaScript"
+    return suffix.lstrip(".").upper()
+
+
+def introduction_html(narrative, model, lead, overview, count):
+    if narrative:
+        return f'<div class="narrative">{paragraphs(narrative)}</div><p class="attribution">Generated by {escape(model)}</p>'
+    if lead:
+        return '<p class="lead">' + inline(lead) + "</p>"
+    if overview:
+        return f'<p class="lead">{count} named declaration{"s" if count != 1 else ""} in this file.</p>'
+    return ""
+
+
+def article_context(entries, symbol):
+    module = next((e for e in entries if e["name"] == "<module>"), None)
+    selected = [e for e in entries if e["name"] == symbol] if symbol else []
     item = selected[-1] if selected else module
+    return item, selected
+
+
+def article_heading(name, symbol, item, overview):
     heading = Path(name).name if overview else title(symbol)
     kind = "File overview" if overview else item.get("kind", "Declaration")
-    language = (
-        "Python"
-        if name.endswith((".py", ".pyi"))
-        else "TypeScript"
-        if Path(name).suffix in {".ts", ".mts", ".cts", ".tsx"}
-        else "JavaScript"
-        if Path(name).suffix in JS_EXTENSIONS
-        else Path(name).suffix.strip(".").upper()
-    )
-    start = selected[0]["start"] if selected else 1
-    end = (selected[-1]["end"] if selected else None) or len(lines)
-    line_label = f"Line {start}" if start == end else f"Lines {start}–{end}"
-    parts = [
-        f'<div class="breadcrumb">{escape(name)}</div><div class="metadata">{escape(language)} <span>·</span> {escape(kind)}</div><h1>{escape(heading)}</h1>'
-    ]
-    facts = behavior(item) if item else []
-    members = (
+    return f'<div class="breadcrumb">{escape(name)}</div><div class="metadata">{escape(source_language(name))} <span>·</span> {escape(kind)}</div><h1>{escape(heading)}</h1>'
+
+
+def article_members(entries, visible, symbol, overview):
+    return (
         visible
         if overview
         else [entry for entry in entries if entry["name"].rpartition(".")[0] == symbol]
     )
-    lead = synopsis(item, facts, members) if item else ""
-    if narrative:
-        parts.append(
-            f'<div class="narrative">{paragraphs(narrative)}</div><p class="attribution">Generated by {escape(model)}</p>'
-        )
-    elif lead:
-        parts.append('<p class="lead">' + inline(lead) + "</p>")
-    elif overview:
-        parts.append(
-            f'<p class="lead">{len(visible)} named declaration{"s" if len(visible) != 1 else ""} in this file.</p>'
-        )
+
+
+def declaration_summary(item, members):
+    if item is None:
+        return [], ""
+    facts = behavior(item)
+    return facts, synopsis(item, facts, members)
+
+
+def article(name, entries, source, symbol, narrative, model, feature):
+    lines = source.splitlines()
+    item, selected = article_context(entries, symbol)
+    overview = symbol in (None, "<module>")
+    visible = declarations(entries)
+    members = article_members(entries, visible, symbol, overview)
+    facts, lead = declaration_summary(item, members)
+    parts = [
+        article_heading(name, symbol, item, overview),
+        introduction_html(narrative, model, lead, overview, len(visible)),
+    ]
     if visible:
         parts.append(navigation(name, entries, symbol, feature))
     if item and not overview:
-        params = [f"<code>{escape(p)}</code>" for p in item.get("inputs", [])]
-        if params:
-            parts.append(
-                '<section><h2>Inputs</h2><p class="inputs">'
-                + " ".join(params)
-                + "</p></section>"
-            )
-        if not narrative:
-            notes = [
-                fact
-                for fact in facts
-                if fact[2] not in lead
-                and not (
-                    fact[1] == "Return"
-                    and "Otherwise, it returns " + fact[2][8:] in lead
-                )
-            ]
-            if notes:
-                parts.append('<section><h2>Behavior</h2><ul class="facts">')
-                for index, (line, _, text) in enumerate(notes):
-                    if index == 4:
-                        parts.append(
-                            f'</ul><details><summary>{len(notes) - 4} more observations</summary><ul class="facts">'
-                        )
-                    parts.append(
-                        f'<li>{inline(text)} <a class="citation" href="#L{line}" aria-label="Go to source line {line}">L{line}</a></li>'
-                    )
-                parts.append(
-                    "</ul>" + ("</details>" if len(notes) > 4 else "") + "</section>"
-                )
-            remaining_doc = item.get("doc", "").partition("\n\n")[2]
-            if remaining_doc:
-                parts.append("<section>" + paragraphs(remaining_doc) + "</section>")
+        parts.append(declaration_details(item, facts, lead, narrative))
     if members and symbol != "<module>":
-        parts.append(
-            "<section><h2>"
-            + ("Functions and declarations" if overview else "Members")
-            + '</h2><div class="contents">'
-        )
-        for child in members:
-            summary = synopsis(child, behavior(child), [])
-            parts.append(
-                f'<a href="{link(name, child["name"], feature)}"><strong>{escape(title(child["name"]))}</strong><code>{escape(child["name"])}</code></a>'
-            )
-            if summary:
-                parts.append("<p>" + inline(summary) + "</p>")
-        parts.append("</div></section>")
-    if overview and facts and not narrative:
-        parts.append(
-            '<section><h2>At module level</h2><ul class="facts">'
-            + "".join(f"<li>{inline(text)}</li>" for _, _, text in facts)
-            + "</ul></section>"
-        )
-    parts.append(source_detail(lines, start, end, line_label))
+        parts.append(member_list(name, members, overview, feature))
+    if overview and not narrative:
+        parts.append(module_observations(facts))
+    parts.append(article_source(lines, selected))
     return "".join(parts)
 
 
-def verification_story(policy, files):
-    checks = policy["checks"]
-    required = [c for c in checks if c.get("mode") != "review"]
+def module_observations(facts):
+    if not facts:
+        return ""
+    return (
+        '<section><h2>At module level</h2><ul class="facts">'
+        + "".join(f"<li>{inline(text)}</li>" for _, _, text in facts)
+        + "</ul></section>"
+    )
+
+
+def article_source(lines, selected):
+    start = selected[0]["start"] if selected else 1
+    end = (selected[-1]["end"] if selected else None) or len(lines)
+    line_label = f"Line {start}" if start == end else f"Lines {start}–{end}"
+    return source_detail(lines, start, end, line_label)
+
+
+def checks_label(checks, required):
     count = len(required)
     checks_label = f"{count} required check" + ("s" if count != 1 else "")
     advisory = len(checks) - count
@@ -294,7 +331,10 @@ def verification_story(policy, files):
         checks_label += f" and {advisory} advisory " + (
             "check" if advisory == 1 else "checks"
         )
-    first = checks[0]
+    return checks_label
+
+
+def first_check_action(first):
     action = f"The first check is `{first['id']}`."
     if first.get("argv"):
         argv = ["python" if arg == "{python}" else arg for arg in first["argv"]]
@@ -304,12 +344,30 @@ def verification_story(policy, files):
         action += "."
     elif first["kind"] == "artifact":
         action += f" It checks that `{first['path']}` exists and contains data."
+    return action
+
+
+def verification_references(files):
+    return [
+        (p, sym, label)
+        for p, sym, label in (
+            (".quality/runner.py", "verify", "How results are combined"),
+            (".quality/checks.py", "command", "How a command is checked"),
+        )
+        if p in files
+    ]
+
+
+def verification_story(policy, files):
+    checks = policy["checks"]
+    required = [c for c in checks if c.get("mode") != "review"]
+    action = first_check_action(checks[0])
     parts = [
         '<section class="story"><h2>What happens</h2>',
         "<p>Suppose you have finished an edit and want to know whether it is ready to submit.</p>",
         '<ol class="journey"><li><strong>Read the project’s rules</strong><p>',
         inline(
-            f"The verifier reads `quality.json`. This project asks for {checks_label}."
+            f"The verifier reads `quality.json`. This project asks for {checks_label(checks, required)}."
         ),
         "</p></li><li><strong>Run the checks in order</strong><p>",
         inline(action),
@@ -330,14 +388,7 @@ def verification_story(policy, files):
                 "</p></div>",
             ]
         )
-    refs = [
-        (p, sym, label)
-        for p, sym, label in (
-            (".quality/runner.py", "verify", "How results are combined"),
-            (".quality/checks.py", "command", "How a command is checked"),
-        )
-        if p in files
-    ]
+    refs = verification_references(files)
     parts.append(
         "<details><summary>Checks in this project</summary><ul>"
         + "".join("<li><code>" + escape(c["id"]) + "</code></li>" for c in checks)
@@ -355,18 +406,8 @@ def verification_story(policy, files):
     return "".join(parts) + "</section>"
 
 
-def feature_href(key):
-    return "?" + escape(urlencode({"feature": key}))
-
-
-def feature_story(feature, key):
-    item = feature["item"]
+def examples_table(rows):
     parts = []
-    facts = behavior(item)
-    summary = synopsis(item, facts, [])
-    if summary:
-        parts.append('<p class="lead">' + inline(summary) + "</p>")
-    rows = feature["rows"]
     if rows:
         parts.append(
             "<section><h2>Follow an example</h2><p>The project’s tests specify these inputs and expected results.</p>"
@@ -377,15 +418,25 @@ def feature_story(feature, key):
                 f"<tr><td><code>{escape(row['call'])}</code></td><td><code>{escape(row['expected'])}</code></td></tr>"
             )
         parts.append("</tbody></table></section>")
+    return "".join(parts)
+
+
+def implementation_steps_html(feature, key):
+    parts = []
+    parts.append('<section><h2>Inside this feature</h2><ol class="journey">')
+    for target, entry in feature["steps"]:
+        description = synopsis(entry, behavior(entry), [])
+        parts.append(
+            f'<li><strong><a href="{link(target, entry["name"], key)}">{escape(title(entry["name"]))}</a></strong>'
+            f"<p>{inline(description)}</p></li>"
+        )
+    parts.append("</ol></section>")
+    return "".join(parts)
+
+
+def feature_outcomes(feature, facts, summary):
+    parts = []
     if feature["steps"]:
-        parts.append('<section><h2>Inside this feature</h2><ol class="journey">')
-        for target, entry in feature["steps"]:
-            description = synopsis(entry, behavior(entry), [])
-            parts.append(
-                f'<li><strong><a href="{link(target, entry["name"], key)}">{escape(title(entry["name"]))}</a></strong>'
-                f"<p>{inline(description)}</p></li>"
-            )
-        parts.append("</ol></section>")
         results = [
             text
             for _, kind, text in facts
@@ -405,6 +456,21 @@ def feature_story(feature, key):
                 + "".join("<li>" + inline(f) + "</li>" for f in facts[:3])
                 + "</ul></section>"
             )
+    return "".join(parts)
+
+
+def feature_story(feature, key):
+    item = feature["item"]
+    parts = []
+    facts = behavior(item)
+    summary = synopsis(item, facts, [])
+    if summary:
+        parts.append('<p class="lead">' + inline(summary) + "</p>")
+    rows = feature["rows"]
+    parts.append(examples_table(rows))
+    if feature["steps"]:
+        parts.append(implementation_steps_html(feature, key))
+    parts.append(feature_outcomes(feature, facts, summary))
     if len(item.get("doc", "").split("\n\n", 1)) == 2:
         parts.append(paragraphs(item["doc"].split("\n\n", 1)[1]))
     refs = [
@@ -477,34 +543,41 @@ def guide_article(guide, files, selected):
     if primary:
         topics = {primary: topics[primary], **topics}
     if selected:
-        if selected not in topics:
-            return (
-                "<h1>Feature unavailable</h1><p>This walkthrough is no longer available.</p>",
-                404,
-            )
-        parts = [
-            '<a class="back" href="?#walkthroughs">All walkthroughs</a>',
-            f"<h1>{escape(topics[selected])}</h1>",
-        ]
-        if selected == "verification":
-            parts.append(verification_story(guide["policy"], files))
-        elif selected in guide["tasks"]:
-            parts.append(task_story(guide["tasks"][selected], selected))
-        else:
-            parts.append(feature_story(guide["examples"][selected], selected))
-        keys = list(topics)
-        next_index = keys.index(selected) + 1
-        if next_index < len(keys):
-            key = keys[next_index]
-            parts.append(
-                f'<footer class="continue"><a href="{feature_href(key)}">Next walkthrough · {escape(topics[key])} <span aria-hidden="true">→</span></a></footer>'
-            )
-        else:
-            parts.append(
-                '<footer class="continue"><a href="?#walkthroughs">Return to all walkthroughs</a></footer>'
-            )
-        return "".join(parts), 200
+        return walkthrough_article(guide, files, topics, selected)
+    return overview_article(guide, topics, primary)
 
+
+def walkthrough_article(guide, files, topics, selected):
+    if selected not in topics:
+        return (
+            "<h1>Feature unavailable</h1><p>This walkthrough is no longer available.</p>",
+            404,
+        )
+    parts = [
+        '<a class="back" href="?#walkthroughs">All walkthroughs</a>',
+        f"<h1>{escape(topics[selected])}</h1>",
+    ]
+    if selected == "verification":
+        parts.append(verification_story(guide["policy"], files))
+    elif selected in guide["tasks"]:
+        parts.append(task_story(guide["tasks"][selected], selected))
+    else:
+        parts.append(feature_story(guide["examples"][selected], selected))
+    keys = list(topics)
+    next_index = keys.index(selected) + 1
+    if next_index < len(keys):
+        key = keys[next_index]
+        parts.append(
+            f'<footer class="continue"><a href="{feature_href(key)}">Next walkthrough · {escape(topics[key])} <span aria-hidden="true">→</span></a></footer>'
+        )
+    else:
+        parts.append(
+            '<footer class="continue"><a href="?#walkthroughs">Return to all walkthroughs</a></footer>'
+        )
+    return "".join(parts), 200
+
+
+def overview_article(guide, topics, primary):
     parts = [f"<h1>{escape(guide['name'])}</h1>"]
     if guide["about"]:
         parts.append('<p class="lead">' + inline(guide["about"]) + "</p>")
@@ -588,69 +661,62 @@ class Reader:
                 self.guide, self.guide_stamps = build_guide(self.root, self.files)
             return self.guide, guide_revision(self.guide_stamps)
 
-    def page(self, name, symbol, view=None, feature=None):
-        revision = ""
+    def source_page(self, name, symbol, feature):
         status = 200
-        if name is None and view != "files":
-            guide, revision = self.project_guide()
-            heading = guide["name"]
-            body, status = guide_article(guide, self.files, feature)
-            if feature:
-                heading = guide_topics(guide).get(feature, "Feature unavailable")
-        elif name is None:
-            self.refresh_files()
-            heading = "Source files"
-            links = "".join(
-                f'<li><a href="{link(file)}">{escape(file)}</a></li>'
-                for file in self.files
+        heading = title(symbol) if symbol else Path(name).name
+        revision = "unavailable"
+        try:
+            data = self.read(name)
+            revision = hashlib.sha256(data).hexdigest()
+            entries, source, narrative = read_document(
+                self.root, name, symbol, self.model, data
             )
+            body = article(
+                name, entries, source, symbol, narrative, self.model, feature
+            )
+        except (ValueError, OSError, RecursionError) as error:
+            status = 422
             body = (
-                f'<div class="metadata">{escape(self.root.name)}</div><h1>Source files</h1>'
-                '<label for="filter">Find a source file</label><input type="search" id="filter" placeholder="File name or path" autocomplete="off">'
-                f'<ul class="files">{links}</ul><p id="empty" {("hidden" if links else "")}>No matching source files.</p>'
+                f'<div class="breadcrumb">{escape(name)}</div><h1>Documentation unavailable</h1>'
+                f'<p class="lead">{escape(str(error))}</p><a href="{link(name, feature=feature)}">Open file overview</a>'
             )
-        else:
-            heading = title(symbol) if symbol else Path(name).name
-            revision = "unavailable"
-            try:
-                data = self.read(name)
-                revision = hashlib.sha256(data).hexdigest()
-                entries, source, narrative = read_document(
-                    self.root, name, symbol, self.model, data
-                )
-                body = article(
-                    name, entries, source, symbol, narrative, self.model, feature
-                )
-            except (ValueError, OSError, RecursionError) as error:
-                status = 422
-                body = (
-                    f'<div class="breadcrumb">{escape(name)}</div><h1>Documentation unavailable</h1>'
-                    f'<p class="lead">{escape(str(error))}</p><a href="{link(name, feature=feature)}">Open file overview</a>'
-                )
-        if name:
-            label = (
-                guide_topics(self.project_guide()[0]).get(feature) if feature else None
-            )
-            back = (
-                f'<a class="back" href="{feature_href(feature)}">Back to {escape(label)}</a>'
-                if label
-                else '<a class="back" href="?view=files">All source files</a>'
-            )
-            body = back + body
-        elif status == 404:
+
+        label = guide_topics(self.project_guide()[0]).get(feature) if feature else None
+        return heading, source_return_link(feature, label) + body, revision, status
+
+    def files_page(self):
+        self.refresh_files()
+        heading = "Source files"
+        links = "".join(
+            f'<li><a href="{link(file)}">{escape(file)}</a></li>' for file in self.files
+        )
+        body = (
+            f'<div class="metadata">{escape(self.root.name)}</div><h1>Source files</h1>'
+            '<label for="filter">Find a source file</label><input type="search" id="filter" placeholder="File name or path" autocomplete="off">'
+            f'<ul class="files">{links}</ul><p id="empty" {("hidden" if links else "")}>No matching source files.</p>'
+        )
+        return heading, body, "", 200
+
+    def walkthrough_page(self, feature):
+        guide, revision = self.project_guide()
+        heading = guide["name"]
+        body, status = guide_article(guide, self.files, feature)
+        if feature:
+            heading = guide_topics(guide).get(feature, "Feature unavailable")
+        if status == 404:
             body += '<p><a href="?#walkthroughs">All walkthroughs</a></p>'
+        return heading, body, revision, status
+
+    def page(self, name, symbol, view=None, feature=None):
+        if name is not None:
+            heading, body, revision, status = self.source_page(name, symbol, feature)
+        elif view == "files":
+            heading, body, revision, status = self.files_page()
+        else:
+            heading, body, revision, status = self.walkthrough_page(feature)
         values = {
             "TITLE": escape(heading),
-            "OVERVIEW_CURRENT": (
-                f' aria-current="{("location" if feature else "page")}"'
-                if not name and view != "files"
-                else ""
-            ),
-            "FILES_CURRENT": (
-                f' aria-current="{("location" if name else "page")}"'
-                if name or view == "files"
-                else ""
-            ),
+            **section_markers(name, view, feature),
             "BODY": body,
             "REVISION": revision,
             "REVISION_URL": "revision?"

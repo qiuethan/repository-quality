@@ -2,7 +2,9 @@
   "version": 1,
   "bootstrap": [
     {"id": "test-compiler", "kind": "command", "cwd": "tests/typescript", "argv": ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]},
-    {"id": "test-ruff", "kind": "command", "argv": ["{python}", "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "--target", "tests/typescript/node_modules/.ruff-fixture", "ruff==0.17.6"]}
+    {"id": "test-ruff", "kind": "command", "argv": ["{python}", "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "--target", "tests/typescript/node_modules/.ruff-fixture", "ruff==0.17.6"]},
+    {"id": "reader-coverage-tool", "kind": "command", "argv": ["{python}", "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "--target", "tests/typescript/node_modules/.coverage-fixture", "coverage==7.10.7"]},
+    {"id": "reader-browser", "kind": "command", "cwd": "tests/typescript", "argv": ["node", "node_modules/playwright/cli.js", "install", "--only-shell", "chromium"]}
   ],
   "checks": [
     {
@@ -10,7 +12,36 @@
       "kind": "stdout",
       "expected": "Test suite executed and passed.\n",
       "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_source_docs.py"],
-      "applies_to": [".quality/project_guide.py", ".quality/doc_reader.py", ".quality/reader.html", ".quality/source_docs.py", ".quality/ts-docs.cjs", ".quality/runner.py", ".quality/setup.py", "tests/test_source_docs.py", "tests/typescript"]
+      "applies_to": [".quality/project_guide.py", ".quality/doc_reader.py", ".quality/reader_navigation.py", "tests/reader_coverage.py", ".quality/reader.html", ".quality/source_docs.py", ".quality/ts-docs.cjs", ".quality/runner.py", ".quality/setup.py", "tests/test_source_docs.py", "tests/typescript"]
+    },
+    {
+      "id": "reader-browser-journey",
+      "kind": "junit",
+      "argv": ["{python}", "-B", "tests/reader_journey.py", "{junit}"],
+      "evidence_for": ["end-to-end"],
+      "minimum_tests": 2,
+      "required_cases": [
+        {"classname": "reader-navigation.spec.cjs", "name": "return from source to the same walkthrough on desktop"},
+        {"classname": "reader-navigation.spec.cjs", "name": "return from source to the same walkthrough on mobile"}
+      ],
+      "applies_to": ["README.md", ".quality/reader.html", ".quality/doc_reader.py", ".quality/project_guide.py", ".quality/reader_navigation.py", "tests/reader_journey.py", "tests/typescript/reader-navigation.spec.cjs"]
+    },
+    {
+      "id": "reader-navigation-coverage",
+      "kind": "coverage",
+      "argv": ["{python}", "-B", "tests/reader_coverage.py", "{coverage}"],
+      "applies_to": [".quality/reader_navigation.py"]
+    },
+    {
+      "id": "coverage-requires-hits",
+      "kind": "regression",
+      "case": "regressions/coverage-requires-hits.json",
+      "applies_to": [".quality/checks.py", "tests/test_quality.py", "regressions/coverage-requires-hits.json"]
+    },
+    {
+      "id": "coverage-requires-hits-history",
+      "kind": "historical-replay",
+      "case": "regressions/coverage-requires-hits.json"
     },
     {
       "id": "documentation",

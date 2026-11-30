@@ -3,6 +3,7 @@
   "private": true,
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
+    "@playwright/test": "1.63.0",
     "eslint": "10.16.0",
     "eslint-plugin-jest": "29.17.2",
     "typescript": "5.9.3",

@@ -905,24 +905,28 @@ def use_shared_runtime(distribution, pin):
         )
 
 
+def validate_runtime_pin(distribution, pin, args):
+    project_pin = distribution / ".quality-version"
+    installed_pin = (
+        project_pin.read_text(encoding="ascii").strip()
+        if project_pin.exists()
+        else None
+    )
+    for expected in (installed_pin, args.pin, getattr(args, "install_pin", None)):
+        if expected is not None and expected != pin:
+            raise ValueError(
+                f"runner digest mismatch: expected {expected}, found {pin}"
+            )
+    if installed_pin and not args.pin and not args.project:
+        use_shared_runtime(distribution, pin)
+
+
 def main(distribution):
     args = argument_parser().parse_args()
     try:
         root = args.project.resolve() if args.project else distribution
         pin = runner_digest(distribution)
-        project_pin = distribution / ".quality-version"
-        installed_pin = (
-            project_pin.read_text(encoding="ascii").strip()
-            if project_pin.exists()
-            else None
-        )
-        for expected in (installed_pin, args.pin, getattr(args, "install_pin", None)):
-            if expected is not None and expected != pin:
-                raise ValueError(
-                    f"runner digest mismatch: expected {expected}, found {pin}"
-                )
-        if installed_pin and not args.pin and not args.project:
-            use_shared_runtime(distribution, pin)
+        validate_runtime_pin(distribution, pin, args)
         if args.action == "checks":
             list_checks(root, args.json)
             return 0

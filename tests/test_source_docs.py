@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -193,6 +194,33 @@ def shipping(total):
         self.assertIn("Next walkthrough", feature)
         (self.repo / "quality.json").write_text("{")
         self.assertIn("Verification setup", reader.page(None, None)[1])
+
+    def test_walkthrough_keeps_shorter_fences_inside_a_documentation_example(self):
+        (self.repo / "README.md").write_text(
+            "# Demo\n\nRead the examples.\n\n## Write a guide\n\n"
+            "Show the command.\n\n~~~~markdown\n~~~sh\nrun-example\n~~~\n~~~~\n\n"
+            "The reader shows the complete example.\n"
+        )
+        page = Reader(self.repo).page(None, None, feature="task-write-a-guide")[1]
+        self.assertIn("~~~sh\nrun-example\n~~~", page)
+        self.assertIn("The reader shows the complete example.", page)
+
+    def test_navigation_coverage_reports_executed_source_lines(self):
+        report = self.repo / "coverage.xml"
+        subprocess.run(
+            [sys.executable, "-B", ROOT / "tests/reader_coverage.py", report],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        sources = ET.parse(report).findall(".//class")
+        self.assertEqual(
+            [s.get("filename") for s in sources], [".quality/reader_navigation.py"]
+        )
+        self.assertTrue(
+            any(int(line.attrib["hits"]) for line in sources[0].findall("lines/line"))
+        )
 
     def test_typescript_feature_example_uses_project_imports(self):
         (self.repo / "price.ts").write_text(

@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Can someone new explain what the verifier checks and fix the example failure? | Start at the rendered README. Ask the reader to run the example, recover from the failure, and say what a pass establishes. Record the first confusing step in this row. | Awaiting a first-reader run after the rewrite. |
 | Do the instructions still agree with the tool? | The required `documentation` check validates local documentation links, parses the command and policy examples in the README and reference pages, and runs the README failure and recovery in a temporary project. | Reported by `./quality verify` on each run. [Documentation tests](../tests/test_documentation.py) |
-| Does the project guide explain the project and a feature end to end? | Start at the overview, follow one walkthrough through its result, open its source, and return to the same feature. | A reader reported confusing navigation and flow. The previous overview repeated the feature list, and the first walkthrough omitted its command and result. The revised flow awaits a reader follow-up. |
+| Does the project guide explain the project and a feature end to end? | Start at the overview, follow one walkthrough through its result, open its source, and return to the same feature. | A reader reported confusing navigation and flow. The previous overview repeated the feature list, and the first walkthrough omitted its command and result. The browser check follows the revised walkthrough into source and back on desktop and mobile. A follow-up with the reader is still open. [Browser test](../tests/typescript/reader-navigation.spec.cjs) |
 
 ## Reviewing AI-assisted changes
 

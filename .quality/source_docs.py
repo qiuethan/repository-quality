@@ -43,106 +43,116 @@ def python_steps(body, depth=0):
         yield from python_statement(stmt, depth)
 
 
-def python_statement(stmt, depth):
-    def step(text):
-        return (stmt.lineno, depth, text)
+def conditional_steps(stmt, depth):
+    alternate = "When the loop finishes without a break"
+    if isinstance(stmt, ast.If):
+        heading = f"If {expression(stmt.test)}"
+        alternate = "Otherwise"
+    elif isinstance(stmt, ast.While):
+        heading = f"While {expression(stmt.test)}"
+    else:
+        heading = f"For each {code(stmt.target)} in {code(stmt.iter)}"
+    yield stmt.lineno, depth, heading
+    yield from python_steps(stmt.body, depth + 1)
+    if stmt.orelse:
+        yield stmt.orelse[0].lineno, depth, alternate
+        yield from python_steps(stmt.orelse, depth + 1)
 
-    if isinstance(stmt, DEFINITIONS):
-        if depth:
-            yield step(f"Define `{stmt.name}`.")
-        return
-    if (
-        isinstance(stmt, ast.Expr)
-        and isinstance(stmt.value, ast.Constant)
-        and isinstance(stmt.value.value, str)
+
+def assignment_text(stmt):
+    if isinstance(stmt, ast.AnnAssign):
+        if stmt.value:
+            return f"Set {code(stmt.target)} to {expression(stmt.value)}."
+        return f"Declare {code(stmt.target)} with type {code(stmt.annotation)}."
+    targets = " and ".join(code(target) for target in stmt.targets)
+    if any(
+        isinstance(target, (ast.Attribute, ast.Subscript)) for target in stmt.targets
     ):
-        return
+        return f"Store {expression(stmt.value)} in {targets}."
+    return f"Set {targets} to {expression(stmt.value)}."
+
+
+def context_steps(stmt, depth):
+    items = [
+        code(item.context_expr)
+        + (f" as {code(item.optional_vars)}" if item.optional_vars else "")
+        for item in stmt.items
+    ]
+    yield stmt.lineno, depth, "With " + ", ".join(items)
+    yield from python_steps(stmt.body, depth + 1)
+
+
+def try_steps(stmt, depth):
+    yield stmt.lineno, depth, "Try the following"
+    yield from python_steps(stmt.body, depth + 1)
+    for handler in stmt.handlers:
+        label = f"On {code(handler.type)}" if handler.type else "On any exception"
+        if handler.name:
+            label += f" as `{handler.name}`"
+        yield handler.lineno, depth, label
+        yield from python_steps(handler.body, depth + 1)
+    for block, label in (
+        (stmt.orelse, "If the try block completes normally"),
+        (stmt.finalbody, "Finally"),
+    ):
+        if block:
+            yield block[0].lineno, depth, label
+            yield from python_steps(block, depth + 1)
+
+
+def expression_step(stmt):
+    value = stmt.value
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return None
+    if isinstance(value, ast.YieldFrom):
+        return f"Yield from {code(value.value)}."
+    if isinstance(value, ast.Yield):
+        return f"Yield {expression(value.value) if value.value else 'None'}."
+    if isinstance(value, ast.Await):
+        return f"Wait for {code(value.value)}."
+    if isinstance(value, ast.Call):
+        return f"Call {code(value)}."
+    return code(stmt)
+
+
+def import_description(stmt):
     if isinstance(stmt, ast.ImportFrom):
         names = ", ".join(ast.unparse(alias) for alias in stmt.names)
-        yield step(f"Import {names} from `{'.' * stmt.level}{stmt.module or ''}`.")
-    elif isinstance(stmt, ast.Import):
-        yield step(
-            "Import " + ", ".join(ast.unparse(alias) for alias in stmt.names) + "."
-        )
-    elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While)):
-        if isinstance(stmt, ast.If):
-            yield step(f"If {expression(stmt.test)}")
-            alternate = "Otherwise"
-        elif isinstance(stmt, ast.While):
-            yield step(f"While {expression(stmt.test)}")
-            alternate = "When the loop finishes without a break"
-        else:
-            yield step(f"For each {code(stmt.target)} in {code(stmt.iter)}")
-            alternate = "When the loop finishes without a break"
-        yield from python_steps(stmt.body, depth + 1)
-        if stmt.orelse:
-            yield (stmt.orelse[0].lineno, depth, alternate)
-            yield from python_steps(stmt.orelse, depth + 1)
-    elif isinstance(stmt, ast.Return):
-        yield step(
-            f"Return {expression(stmt.value)}." if stmt.value else "Return None."
-        )
-    elif isinstance(stmt, ast.Raise):
-        yield step(
+        return f"Import {names} from `{'.' * stmt.level}{stmt.module or ''}`."
+    return "Import " + ", ".join(ast.unparse(alias) for alias in stmt.names) + "."
+
+
+def statement_text(stmt, depth):
+    if isinstance(stmt, DEFINITIONS):
+        return f"Define `{stmt.name}`." if depth else None
+    if isinstance(stmt, ast.Expr):
+        return expression_step(stmt)
+    if isinstance(stmt, ast.Return):
+        return f"Return {expression(stmt.value)}." if stmt.value else "Return None."
+    if isinstance(stmt, ast.Raise):
+        return (
             f"Raise {code(stmt.exc)}."
             if stmt.exc
             else "Raise the current exception again."
         )
-    elif isinstance(stmt, ast.Assign):
-        targets = " and ".join(code(target) for target in stmt.targets)
-        if any(
-            isinstance(target, (ast.Attribute, ast.Subscript))
-            for target in stmt.targets
-        ):
-            yield step(f"Store {expression(stmt.value)} in {targets}.")
-        else:
-            yield step(f"Set {targets} to {expression(stmt.value)}.")
-    elif isinstance(stmt, ast.AnnAssign):
-        if stmt.value:
-            yield step(f"Set {code(stmt.target)} to {expression(stmt.value)}.")
-        else:
-            yield step(
-                f"Declare {code(stmt.target)} with type {code(stmt.annotation)}."
-            )
-    elif isinstance(stmt, ast.Expr) and isinstance(
-        stmt.value, (ast.Yield, ast.YieldFrom)
-    ):
-        value = stmt.value.value
-        if isinstance(stmt.value, ast.YieldFrom):
-            yield step(f"Yield from {code(value)}.")
-        else:
-            yield step(f"Yield {expression(value) if value else 'None'}.")
-    elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Await):
-        yield step(f"Wait for {code(stmt.value.value)}.")
-    elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
-        yield step(f"Call {code(stmt.value)}.")
+    if isinstance(stmt, (ast.ImportFrom, ast.Import)):
+        return import_description(stmt)
+    return code(stmt)
+
+
+def python_statement(stmt, depth):
+    if isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While)):
+        yield from conditional_steps(stmt, depth)
+    elif isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+        yield stmt.lineno, depth, assignment_text(stmt)
     elif isinstance(stmt, (ast.With, ast.AsyncWith)):
-        items = [
-            code(item.context_expr)
-            + (f" as {code(item.optional_vars)}" if item.optional_vars else "")
-            for item in stmt.items
-        ]
-        yield step("With " + ", ".join(items))
-        yield from python_steps(stmt.body, depth + 1)
+        yield from context_steps(stmt, depth)
     elif isinstance(stmt, ast.Try):
-        yield step("Try the following")
-        yield from python_steps(stmt.body, depth + 1)
-        for handler in stmt.handlers:
-            label = f"On {code(handler.type)}" if handler.type else "On any exception"
-            if handler.name:
-                label += f" as `{handler.name}`"
-            yield (handler.lineno, depth, label)
-            yield from python_steps(handler.body, depth + 1)
-        for block, label in (
-            (stmt.orelse, "If the try block completes normally"),
-            (stmt.finalbody, "Finally"),
-        ):
-            if block:
-                yield (block[0].lineno, depth, label)
-                yield from python_steps(block, depth + 1)
+        yield from try_steps(stmt, depth)
     else:
-        # Keep unfamiliar constructs in source notation, including their bodies.
-        yield step(code(stmt))
+        text = statement_text(stmt, depth)
+        if text is not None:
+            yield stmt.lineno, depth, text
 
 
 def definitions(node):
@@ -153,52 +163,41 @@ def definitions(node):
             yield from definitions(child)
 
 
-def dictionary_result(node):
-    """Describe a sequence of key/value pairs copied into a fresh dictionary."""
-    body = node.body
-    if ast.get_docstring(node):
-        body = body[1:]
-    if len(body) != 3:
-        return None
-    setup, loop, result = body
-    if not (
+def empty_dictionary_name(setup):
+    if (
         isinstance(setup, ast.Assign)
         and len(setup.targets) == 1
         and isinstance(setup.targets[0], ast.Name)
         and isinstance(setup.value, ast.Dict)
         and not setup.value.keys
-        and isinstance(loop, ast.For)
+    ):
+        return setup.targets[0].id
+    return None
+
+
+def pair_loop(loop):
+    return (
+        isinstance(loop, ast.For)
         and not loop.orelse
         and isinstance(loop.target, (ast.List, ast.Tuple))
         and len(loop.target.elts) == 2
         and all(isinstance(part, ast.Name) for part in loop.target.elts)
-        and isinstance(result, ast.Return)
-        and isinstance(result.value, ast.Name)
-        and result.value.id == setup.targets[0].id
-    ):
-        return None
-    output = result.value.id
-    key, value = (part.id for part in loop.target.elts)
-    write = loop.body[-1]
-    if not (
+    )
+
+
+def writes_pair(write, output, key, value):
+    return (
         isinstance(write, ast.Assign)
         and len(write.targets) == 1
         and ast.unparse(write.targets[0]) == f"{output}[{key}]"
         and isinstance(write.value, ast.Name)
         and write.value.id == value
-    ):
-        return None
-    purpose = "Turns a sequence of key–value pairs into a dictionary."
-    if len(loop.body) == 1:
-        return purpose, [
-            (
-                write.lineno,
-                "Set",
-                "When a key occurs more than once, its last value is kept.",
-            )
-        ]
+    )
+
+
+def duplicate_guard(loop, key, output):
     guard = loop.body[0]
-    if (
+    return (
         len(loop.body) == 2
         and isinstance(guard, ast.If)
         and not guard.orelse
@@ -206,8 +205,21 @@ def dictionary_result(node):
         and len(guard.body) == 1
         and isinstance(guard.body[0], ast.Raise)
         and isinstance(guard.body[0].exc, ast.Call)
-    ):
-        error = guard.body[0]
+    )
+
+
+def dictionary_outcome(loop, key, output):
+    purpose = "Turns a sequence of key–value pairs into a dictionary."
+    if len(loop.body) == 1:
+        return purpose, [
+            (
+                loop.body[-1].lineno,
+                "Set",
+                "When a key occurs more than once, its last value is kept.",
+            )
+        ]
+    if duplicate_guard(loop, key, output):
+        error = loop.body[0].body[0]
         return purpose, [
             (
                 error.lineno,
@@ -216,6 +228,73 @@ def dictionary_result(node):
             )
         ]
     return None
+
+
+def dictionary_result(node):
+    """Describe a sequence of key/value pairs copied into a fresh dictionary."""
+    body = node.body
+    if ast.get_docstring(node):
+        body = body[1:]
+    if len(body) != 3:
+        return None
+    setup, loop, result = body
+    output = empty_dictionary_name(setup)
+    if not output or not pair_loop(loop):
+        return None
+    if (
+        not isinstance(result, ast.Return)
+        or not isinstance(result.value, ast.Name)
+        or result.value.id != output
+    ):
+        return None
+    key, value = (part.id for part in loop.target.elts)
+    if writes_pair(loop.body[-1], output, key, value):
+        return dictionary_outcome(loop, key, output)
+    return None
+
+
+def declaration_type(node):
+    kind = "Module" if isinstance(node, ast.Module) else "Class"
+    inputs = []
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        kind = "Function"
+        args = node.args
+        params = [
+            *args.posonlyargs,
+            *args.args,
+            args.vararg,
+            *args.kwonlyargs,
+            args.kwarg,
+        ]
+        inputs = [arg.arg for arg in params if arg and arg.arg not in {"self", "cls"}]
+    return kind, inputs
+
+
+def called_binding(statement, bindings, shadowed):
+    if not isinstance(statement, (ast.Assign, ast.AnnAssign, ast.Return, ast.Expr)):
+        return None
+    value = statement.value
+    if isinstance(value, ast.Await):
+        value = value.value
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+        target = bindings.get(value.func.id)
+        if target and value.func.id not in shadowed:
+            return target
+    return None
+
+
+def direct_calls(node, inputs, bindings):
+    shadowed = set(inputs) | {
+        part.id
+        for part in ast.walk(node)
+        if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)
+    }
+    calls = []
+    for statement in node.body:
+        target = called_binding(statement, bindings, shadowed)
+        if target:
+            calls.append(target)
+    return calls
 
 
 def python_entries(name, data):
@@ -241,40 +320,8 @@ def python_entries(name, data):
         decorators = getattr(node, "decorator_list", [])
         line = getattr(node, "lineno", 1)
         mapping = dictionary_result(node)
-        kind = "Module" if isinstance(node, ast.Module) else "Class"
-        inputs = []
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            kind = "Function"
-            args = node.args
-            params = [
-                *args.posonlyargs,
-                *args.args,
-                args.vararg,
-                *args.kwonlyargs,
-                args.kwarg,
-            ]
-            inputs = [
-                arg.arg for arg in params if arg and arg.arg not in {"self", "cls"}
-            ]
-        calls = []
-        if kind == "Function":
-            shadowed = set(inputs) | {
-                part.id
-                for part in ast.walk(node)
-                if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)
-            }
-            for statement in node.body:
-                if not isinstance(
-                    statement, (ast.Assign, ast.AnnAssign, ast.Return, ast.Expr)
-                ):
-                    continue
-                value = statement.value
-                if isinstance(value, ast.Await):
-                    value = value.value
-                if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
-                    target = bindings.get(value.func.id)
-                    if target and value.func.id not in shadowed:
-                        calls.append(target)
+        kind, inputs = declaration_type(node)
+        calls = direct_calls(node, inputs, bindings) if kind == "Function" else []
         yield {
             "calls": calls,
             "name": qualified,
@@ -333,7 +380,7 @@ def source_text(name, data):
     return source
 
 
-def prose(name, source, model, selection):
+def numbered_excerpt(source, selection):
     lines = source.splitlines()
     # JS declarations may share a line. The compiler supplies the exact excerpt.
     blocks = []
@@ -345,11 +392,29 @@ def prose(name, source, model, selection):
             else lines[start - 1 : item["end"]]
         )
         blocks.append((start, chunk))
-    numbered = "\n".join(
+    return "\n".join(
         f"{i} | {line}"
         for start, chunk in blocks or [(1, lines)]
         for i, line in enumerate(chunk, start)
     )
+
+
+def completed_narrative(body):
+    reply = json.loads(body)
+    message = reply.get("message") if isinstance(reply, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if (
+        not isinstance(content, str)
+        or not content.strip()
+        or reply.get("done") is not True
+        or reply.get("done_reason") == "length"
+    ):
+        raise ValueError("Ollama returned no completed explanation.")
+    return content.strip()
+
+
+def prose(name, source, model, selection):
+    numbered = numbered_excerpt(source, selection)
     system = (
         "Write brief documentation for a human maintainer reading the supplied source. "
         "Start with its purpose. Explain the important inputs, decisions, outputs, side effects "
@@ -386,43 +451,29 @@ def prose(name, source, model, selection):
         ) from exc
     finally:
         connection.close()
-    reply = json.loads(body)
-    message = reply.get("message") if isinstance(reply, dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
-    if (
-        not isinstance(content, str)
-        or not content.strip()
-        or reply.get("done") is not True
-        or reply.get("done_reason") == "length"
-    ):
-        raise ValueError("Ollama returned no completed explanation.")
-    return content.strip()
+    return completed_narrative(body)
+
+
+def source_entries(path, name, suffix, symbol, model, data):
+    if suffix in {".py", ".pyi"}:
+        return python_entries(name, data)
+    if suffix in JS_EXTENSIONS:
+        return javascript_entries(path, data, symbol if model else None)
+    raise ValueError(
+        "Choose a Python, JavaScript or TypeScript file, or use --model for another language."
+    )
 
 
 def read_document(root, name, symbol, model, data):
     path = inside(root, name)
     source = source_text(name, data)
     suffix = path.suffix.lower()
-    if suffix in {".py", ".pyi"}:
-        try:
-            entries = python_entries(name, data)
-        except ValueError:
-            if not model or symbol is not None:
-                raise
-            entries = []
-    elif suffix in JS_EXTENSIONS:
-        try:
-            entries = javascript_entries(path, data, symbol if model else None)
-        except ValueError:
-            if not model or symbol is not None:
-                raise
-            entries = []
-    elif model and symbol is None:
+    try:
+        entries = source_entries(path, name, suffix, symbol, model, data)
+    except ValueError:
+        if not model or symbol is not None:
+            raise
         entries = []
-    else:
-        raise ValueError(
-            "Choose a Python, JavaScript or TypeScript file, or use --model for another language."
-        )
     selection = [item for item in entries if item["name"] == symbol]
     if symbol is not None and not selection:
         raise ValueError(

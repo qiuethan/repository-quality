@@ -22,6 +22,19 @@ def api(endpoint, *options):
     )
 
 
+def ruleset_obstacle(identifier, settings):
+    if settings.get("enforcement") != "active":
+        return f"Ruleset {identifier} is not active."
+    if settings.get("bypass_actors") is None:
+        return (
+            f"GitHub withheld the bypass list for ruleset {identifier}. "
+            "Rerun the merge-protection check locally with an account that can edit the ruleset."
+        )
+    if settings["bypass_actors"] != []:
+        return f"Ruleset {identifier} allows bypasses."
+    return ""
+
+
 def read_rules():
     rules = dict.fromkeys(
         ("verification", "independent_review", "code_owner_review", "fresh_approval")
@@ -52,14 +65,12 @@ def read_rules():
 
         # A visible rule can still have bypass actors. Read its source before crediting it.
         confirmed = set()
-        uncertain = False
+        obstacles = []
         for identifier, applicable in by_set.items():
             settings = api(f"{repo}/rulesets/{identifier}")
-            if (
-                settings.get("bypass_actors") != []
-                or settings.get("enforcement") != "active"
-            ):
-                uncertain = True
+            obstacle = ruleset_obstacle(identifier, settings)
+            if obstacle:
+                obstacles.append(obstacle)
                 continue
             for rule in applicable:
                 params = rule["parameters"]
@@ -78,8 +89,9 @@ def read_rules():
                         "require_last_push_approval"
                     ):
                         confirmed.add("fresh_approval")
-        # A 404 can also mean insufficient access. Only the explicit absence of
-        # classic protection lets us report a missing rule on a protected branch.
+        uncertain = bool(obstacles)
+        # Check classic protection when the visible rulesets leave a requirement unresolved.
+        # An explicit unprotected response distinguishes a missing rule from missing access.
         if len(confirmed) < len(rules) and branch_data["protected"] and not uncertain:
             try:
                 api(f"{repo}/branches/{ref}/protection")
@@ -91,7 +103,7 @@ def read_rules():
                 rules[name] = True
             elif not uncertain:
                 rules[name] = False
-        evidence["detail"] = (
+        evidence["detail"] = " ".join(obstacles) or (
             "Read active rulesets for the default branch. Owner review applies to paths owned on that branch. "
             "Classic protections and rules with unavailable or nonempty bypass lists are unverified."
         )

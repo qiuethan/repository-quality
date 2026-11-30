@@ -6,91 +6,172 @@ function qualify(parent, name) {
   return parent.name ? parent.name + '.' + name : name;
 }
 
-function statementWalker(ts, file, {line, code, expression, entry, callable}) {
-  return function walk(parent, node, depth) {
+function declarationVisitors(ts, file, {code, expression, entry, callable}, walk, line) {
+  const kind = ts.SyntaxKind;
+  const isFunctionValue = value => value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value));
+  function container(parent, node) {
+    const name = qualify(parent, node.name?.text || 'default');
+    const item = entry(name, ts.isClassDeclaration(node) ? 'Class' : 'Interface', node);
+    for (const member of node.members) walk(item, member, 0);
+  }
+  function method(parent, node) {
+    let name = node.name?.getText(file) || 'constructor';
+    if (ts.isGetAccessorDeclaration(node)) name = 'get ' + name;
+    if (ts.isSetAccessorDeclaration(node)) name = 'set ' + name;
+    callable(parent, name, node, node);
+  }
+  function variables(parent, node, depth, step) {
+    for (const decl of node.declarationList.declarations) {
+      const name = decl.name.getText(file);
+      const value = decl.initializer;
+      if (isFunctionValue(value)) {
+        const declaration = node.declarationList.declarations.length === 1 ? node : decl;
+        callable(parent, name, value, declaration);
+      } else {
+        step(value ? 'Set ' + code(decl.name) + ' to ' + expression(value) + '.' : 'Declare ' + code(decl.name) + '.', decl);
+      }
+    }
+  }
+  function typeAlias(parent, node) {
+    const name = qualify(parent, node.name.text);
+    const item = entry(name, 'Type', node);
+    item.steps.push([line(node.type), 0, 'Represents ' + code(node.type) + '.']);
+  }
+  function property(parent, node, depth, step) {
+    if (isFunctionValue(node.initializer)) callable(parent, node.name.getText(file), node.initializer, node);
+    else step(code(node));
+  }
+  function exportValue(parent, node, depth, step) {
+    if (isFunctionValue(node.expression)) callable(parent, 'default', node.expression, node);
+    else step(code(node));
+  }
+  return {
+    [kind.ClassDeclaration]: container, [kind.InterfaceDeclaration]: container,
+    [kind.MethodDeclaration]: method, [kind.MethodSignature]: method, [kind.Constructor]: method,
+    [kind.GetAccessor]: method, [kind.SetAccessor]: method, [kind.PropertyDeclaration]: property,
+    [kind.ExportAssignment]: exportValue, [kind.VariableStatement]: variables, [kind.TypeAliasDeclaration]: typeAlias,
+    [kind.FunctionDeclaration]: (parent, node) => callable(parent, node.name?.text || 'default', node, node),
+  };
+}
+
+function controlVisitors(ts, {code, expression}, walk) {
+  const kind = ts.SyntaxKind;
+  function conditional(parent, node, depth, step) {
+    step('If ' + expression(node.expression));
+    walk(parent, node.thenStatement, depth + 1);
+    if (node.elseStatement) {
+      step('Otherwise', node.elseStatement);
+      walk(parent, node.elseStatement, depth + 1);
+    }
+  }
+  function forLoop(parent, node, depth, step) {
+    const values = ts.isForOfStatement(node) ? ' in ' : ' among the keys of ';
+    const binding = ts.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0].name : node.initializer;
+    step('For each ' + code(binding) + values + code(node.expression));
+    walk(parent, node.statement, depth + 1);
+  }
+  function whileLoop(parent, node, depth, step) {
+    step('While ' + expression(node.expression));
+    walk(parent, node.statement, depth + 1);
+  }
+  function tryBlock(parent, node, depth, step) {
+    step('Try the following');
+    walk(parent, node.tryBlock, depth + 1);
+    if (node.catchClause) {
+      const binding = node.catchClause.variableDeclaration;
+      step(binding ? 'On an exception, bind it to ' + code(binding.name) : 'On an exception', node.catchClause);
+      walk(parent, node.catchClause.block, depth + 1);
+    }
+    if (node.finallyBlock) {
+      step('Finally', node.finallyBlock);
+      walk(parent, node.finallyBlock, depth + 1);
+    }
+  }
+  function statements(parent, node, depth) {
+    for (const child of node.statements) walk(parent, child, depth);
+  }
+  return {
+    [kind.SourceFile]: statements, [kind.Block]: statements, [kind.IfStatement]: conditional,
+    [kind.ForOfStatement]: forLoop, [kind.ForInStatement]: forLoop, [kind.WhileStatement]: whileLoop,
+    [kind.TryStatement]: tryBlock,
+  };
+}
+
+function expressionStatement(ts, node, {code, expression}) {
+  const value = node.expression;
+  if (ts.isAwaitExpression(value)) return 'Wait for ' + code(value.expression) + '.';
+  if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      (ts.isPropertyAccessExpression(value.left) || ts.isElementAccessExpression(value.left))) {
+    return 'Store ' + expression(value.right) + ' in ' + code(value.left) + '.';
+  }
+  if (ts.isCallExpression(value)) return 'Call ' + code(value) + '.';
+  return code(node);
+}
+
+function statementWalker(ts, file, context) {
+  const {line, code, expression} = context;
+  function walk(parent, node, depth) {
     const step = (text, at = node) => parent.steps.push([line(at), depth, text]);
-    if (ts.isBlock(node) || ts.isSourceFile(node)) {
-      for (const child of node.statements) walk(parent, child, depth);
-    } else if (ts.isFunctionDeclaration(node)) {
-      callable(parent, node.name?.text || 'default', node, node);
-    } else if (ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node)) {
-      const name = qualify(parent, node.name?.text || 'default');
-      const item = entry(name, ts.isClassDeclaration(node) ? 'Class' : 'Interface', node);
-      for (const member of node.members) walk(item, member, 0);
-    } else if (ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node) ||
-               ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node) || ts.isMethodSignature(node)) {
-      let name = node.name?.getText(file) || 'constructor';
-      if (ts.isGetAccessorDeclaration(node)) name = 'get ' + name;
-      if (ts.isSetAccessorDeclaration(node)) name = 'set ' + name;
-      callable(parent, name, node, node);
-    } else if (ts.isVariableStatement(node)) {
-      for (const decl of node.declarationList.declarations) {
-        const name = decl.name.getText(file);
-        const value = decl.initializer;
-        if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) {
-          const declaration = node.declarationList.declarations.length === 1 ? node : decl;
-          callable(parent, name, value, declaration);
-        } else {
-          step(value ? 'Set ' + code(decl.name) + ' to ' + expression(value) + '.' : 'Declare ' + code(decl.name) + '.', decl);
+    const visit = visitors[node.kind];
+    if (visit) visit(parent, node, depth, step);
+    else step(code(node));
+  }
+  const kind = ts.SyntaxKind;
+  const visitors = {
+    ...controlVisitors(ts, context, walk),
+    ...declarationVisitors(ts, file, context, walk, line),
+    [kind.ReturnStatement]: (parent, node, depth, step) => step(node.expression ? 'Return ' + expression(node.expression) + '.' : 'Return undefined.'),
+    [kind.ThrowStatement]: (parent, node, depth, step) => step('Throw ' + code(node.expression) + '.'),
+    [kind.ExpressionStatement]: (parent, node, depth, step) => step(expressionStatement(ts, node, context)),
+    [kind.ImportDeclaration]: (parent, node, depth, step) => {
+      const names = node.importClause;
+      step(names ? 'Import ' + code(names) + ' from ' + code(node.moduleSpecifier) + '.' : 'Load ' + code(node.moduleSpecifier) + '.');
+    },
+  };
+  return walk;
+}
+
+function moduleBindings(ts, file) {
+  const bindings = new Map();
+  for (const statement of file.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name) bindings.set(statement.name.text, ['', statement.name.text]);
+    if (!ts.isImportDeclaration(statement)) continue;
+    const names = statement.importClause?.namedBindings;
+    if (names && ts.isNamedImports(names)) {
+      for (const item of names.elements) bindings.set(item.name.text, [statement.moduleSpecifier.text, (item.propertyName || item.name).text]);
+    }
+  }
+  return bindings;
+}
+
+function callCandidates(ts, file, fn, shadowed) {
+  const candidates = [];
+  if (fn.body && ts.isBlock(fn.body)) {
+    for (const stmt of fn.body.statements) {
+      if (ts.isReturnStatement(stmt) || ts.isExpressionStatement(stmt)) candidates.push(stmt.expression);
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          shadowed.add(decl.name.getText(file));
+          candidates.push(decl.initializer);
         }
       }
-    } else if (ts.isPropertyDeclaration(node) && node.initializer &&
-               (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))) {
-      callable(parent, node.name.getText(file), node.initializer, node);
-    } else if (ts.isExportAssignment(node) &&
-               (ts.isArrowFunction(node.expression) || ts.isFunctionExpression(node.expression))) {
-      callable(parent, 'default', node.expression, node);
-    } else if (ts.isIfStatement(node)) {
-      step('If ' + expression(node.expression));
-      walk(parent, node.thenStatement, depth + 1);
-      if (node.elseStatement) {
-        step('Otherwise', node.elseStatement);
-        walk(parent, node.elseStatement, depth + 1);
-      }
-    } else if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
-      const values = ts.isForOfStatement(node) ? ' in ' : ' among the keys of ';
-      const binding = ts.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0].name : node.initializer;
-      step('For each ' + code(binding) + values + code(node.expression));
-      walk(parent, node.statement, depth + 1);
-    } else if (ts.isWhileStatement(node)) {
-      step('While ' + expression(node.expression));
-      walk(parent, node.statement, depth + 1);
-    } else if (ts.isTryStatement(node)) {
-      step('Try the following');
-      walk(parent, node.tryBlock, depth + 1);
-      if (node.catchClause) {
-        const binding = node.catchClause.variableDeclaration;
-        step(binding ? 'On an exception, bind it to ' + code(binding.name) : 'On an exception', node.catchClause);
-        walk(parent, node.catchClause.block, depth + 1);
-      }
-      if (node.finallyBlock) {
-        step('Finally', node.finallyBlock);
-        walk(parent, node.finallyBlock, depth + 1);
-      }
-    } else if (ts.isReturnStatement(node)) {
-      step(node.expression ? 'Return ' + expression(node.expression) + '.' : 'Return undefined.');
-    } else if (ts.isThrowStatement(node)) {
-      step('Throw ' + code(node.expression) + '.');
-    } else if (ts.isExpressionStatement(node) && ts.isAwaitExpression(node.expression)) {
-      step('Wait for ' + code(node.expression.expression) + '.');
-    } else if (ts.isExpressionStatement(node) && ts.isBinaryExpression(node.expression) &&
-               node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-               (ts.isPropertyAccessExpression(node.expression.left) || ts.isElementAccessExpression(node.expression.left))) {
-      step('Store ' + expression(node.expression.right) + ' in ' + code(node.expression.left) + '.');
-    } else if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
-      step('Call ' + code(node.expression) + '.');
-    } else if (ts.isImportDeclaration(node)) {
-      const bindings = node.importClause;
-      step(bindings ? 'Import ' + code(bindings) + ' from ' + code(node.moduleSpecifier) + '.'
-                    : 'Load ' + code(node.moduleSpecifier) + '.');
-    } else if (ts.isTypeAliasDeclaration(node)) {
-      const name = qualify(parent, node.name.text);
-      const item = entry(name, 'Type', node);
-      item.steps.push([line(node.type), 0, 'Represents ' + code(node.type) + '.']);
-    } else {
-      step(code(node));
     }
-  };
+  } else candidates.push(fn.body);
+  return candidates;
+}
+
+function directCalls(ts, file, fn, inputs, bindings) {
+  const calls = [];
+  const shadowed = new Set(inputs);
+  const candidates = callCandidates(ts, file, fn, shadowed);
+  for (let value of candidates) {
+    if (value && ts.isAwaitExpression(value)) value = value.expression;
+    if (value && ts.isCallExpression(value) && ts.isIdentifier(value.expression) && !shadowed.has(value.expression.text)) {
+      const target = bindings.get(value.expression.text);
+      if (target) calls.push(target);
+    }
+  }
+  return calls;
 }
 
 function entries(ts, filename, source, requestedExcerpt) {
@@ -117,15 +198,7 @@ function entries(ts, filename, source, requestedExcerpt) {
     return code(node);
   }
 
-  const bindings = new Map();
-  for (const statement of file.statements) {
-    if (ts.isFunctionDeclaration(statement) && statement.name) bindings.set(statement.name.text, ['', statement.name.text]);
-    if (!ts.isImportDeclaration(statement)) continue;
-    const names = statement.importClause?.namedBindings;
-    if (names && ts.isNamedImports(names)) {
-      for (const item of names.elements) bindings.set(item.name.text, [statement.moduleSpecifier.text, (item.propertyName || item.name).text]);
-    }
-  }
+  const bindings = moduleBindings(ts, file);
   const result = [];
   function entry(name, kind, node, docsNode = node) {
     const doc = (docsNode.jsDoc || []).map(doc => ts.getTextOfJSDocComment(doc.comment)).filter(Boolean).join('\n');
@@ -141,27 +214,7 @@ function entries(ts, filename, source, requestedExcerpt) {
     const qualified = qualify(parent, name);
     const item = entry(qualified, 'Function', fn, docsNode);
     item.inputs = fn.parameters.map(param => param.name.getText(file));
-    item.calls = [];
-    const candidates = [];
-    const shadowed = new Set(item.inputs);
-    if (fn.body && ts.isBlock(fn.body)) {
-      for (const stmt of fn.body.statements) {
-        if (ts.isReturnStatement(stmt) || ts.isExpressionStatement(stmt)) candidates.push(stmt.expression);
-        if (ts.isVariableStatement(stmt)) {
-          for (const decl of stmt.declarationList.declarations) {
-            shadowed.add(decl.name.getText(file));
-            candidates.push(decl.initializer);
-          }
-        }
-      }
-    } else candidates.push(fn.body);
-    for (let value of candidates) {
-      if (value && ts.isAwaitExpression(value)) value = value.expression;
-      if (value && ts.isCallExpression(value) && ts.isIdentifier(value.expression) && !shadowed.has(value.expression.text)) {
-        const target = bindings.get(value.expression.text);
-        if (target) item.calls.push(target);
-      }
-    }
+    item.calls = directCalls(ts, file, fn, item.inputs, bindings);
     if (fn.body && ts.isBlock(fn.body)) walk(item, fn.body, 0);
     else if (fn.body) item.steps.push([line(fn.body), 0, 'Return ' + expression(fn.body) + '.']);
   }
@@ -175,6 +228,26 @@ function entries(ts, filename, source, requestedExcerpt) {
 }
 
 // Recognize literal input/output examples inside ordinary Jest or Vitest test bodies.
+function expectedCall(ts, matcher, literal) {
+  if (!ts.isPropertyAccessExpression(matcher) || !['toBe','toEqual','toStrictEqual'].includes(matcher.name.text)) return null;
+  const expect = matcher.expression;
+  if (!ts.isCallExpression(expect) || !ts.isIdentifier(expect.expression) || expect.expression.text !== 'expect') return null;
+  const call = expect.arguments[0];
+  if (!call || !ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || !call.arguments.every(literal)) return null;
+  return call;
+}
+
+function exampleAssertion(ts, file, stmt, literal, imports, test) {
+  const check = ts.isExpressionStatement(stmt) && stmt.expression;
+  if (!check || !ts.isCallExpression(check) || check.arguments.length !== 1 || !literal(check.arguments[0])) return null;
+  const call = expectedCall(ts, check.expression, literal);
+  if (!call) return null;
+  const target = imports.get(call.expression.text);
+  if (!target) return null;
+  return {...target, call:call.getText(file), expected:check.arguments[0].getText(file),
+    test, line:file.getLineAndCharacterOfPosition(stmt.getStart(file)).line + 1};
+}
+
 function testExamples(ts, file) {
   const imports = new Map();
   for (const stmt of file.statements) {
@@ -197,17 +270,8 @@ function testExamples(ts, file) {
       const [label, fn] = node.arguments;
       if (!ts.isStringLiteralLike(label) || !fn.body || !ts.isBlock(fn.body)) return;
       for (const stmt of fn.body.statements) {
-        const check = ts.isExpressionStatement(stmt) && stmt.expression;
-        if (!check || !ts.isCallExpression(check) || check.arguments.length !== 1 || !literal(check.arguments[0])) continue;
-        const matcher = check.expression;
-        if (!ts.isPropertyAccessExpression(matcher) || !['toBe','toEqual','toStrictEqual'].includes(matcher.name.text)) continue;
-        const expect = matcher.expression;
-        if (!ts.isCallExpression(expect) || !ts.isIdentifier(expect.expression) || expect.expression.text !== 'expect') continue;
-        const call = expect.arguments[0];
-        if (!call || !ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || !call.arguments.every(literal)) continue;
-        const target = imports.get(call.expression.text);
-        if (target) rows.push({...target, call:call.getText(file), expected:check.arguments[0].getText(file),
-          test:label.text, line:file.getLineAndCharacterOfPosition(stmt.getStart(file)).line + 1});
+        const example = exampleAssertion(ts, file, stmt, literal, imports, label.text);
+        if (example) rows.push(example);
       }
       return;
     }

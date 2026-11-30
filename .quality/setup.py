@@ -54,6 +54,7 @@ FILES = (
     ".quality/doc_reader.py",
     ".quality/project_guide.py",
     ".quality/reader.html",
+    ".quality/reader_navigation.py",
     ".quality/ts-docs.cjs",
     ".quality/integration.py",
     ".quality/github_enforcement.py",
@@ -112,18 +113,21 @@ jobs:
     name: Repository verification
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - run: ./quality bootstrap
       - if: github.event_name != 'workflow_dispatch'
         env:
+          GH_TOKEN: ${{ github.token }}
           QUALITY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: ./quality verify --base "$QUALITY_BASE" --summary "$GITHUB_STEP_SUMMARY"
       - if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ./quality verify
 """
 

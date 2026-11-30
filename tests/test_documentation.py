@@ -57,19 +57,34 @@ def heading_anchors(page):
     return anchors
 
 
+def first_run_section():
+    section = []
+    in_walkthrough = False
+    for line, language, text in markdown_blocks(README):
+        if language is None and text.startswith("## "):
+            in_walkthrough = text == "## Try this checkout"
+        elif in_walkthrough:
+            section.append((language, text))
+    return section
+
+
+def local_links(pages):
+    links = []
+    for page in pages:
+        for line, language, prose in markdown_blocks(page):
+            if language is not None:
+                continue
+            prose = re.sub(r"`[^`]+`", "", prose)
+            for match in re.finditer(r"\[[^\]]*\]\(([^)\s]+)\)", prose):
+                links.append((page, line, match[1]))
+
+    return links
+
+
 class DocumentationTests(unittest.TestCase):
     def test_local_links_and_heading_targets(self):
         pages = [README, *sorted((ROOT / "docs").rglob("*.md"))]
-        links = []
-        for page in pages:
-            for line, language, prose in markdown_blocks(page):
-                if language is not None:
-                    continue
-                prose = re.sub(r"`[^`]+`", "", prose)
-                for match in re.finditer(r"\[[^\]]*\]\(([^)\s]+)\)", prose):
-                    links.append((page, line, match[1]))
-
-        for page, line, href in links:
+        for page, line, href in local_links(pages):
             url = urlsplit(href)
             if url.scheme or url.netloc:
                 continue
@@ -118,13 +133,7 @@ class DocumentationTests(unittest.TestCase):
                             parser.parse_args(shlex.split(command, comments=True)[1:])
 
     def test_readme_walkthrough_fails_then_recovers(self):
-        section = []
-        in_walkthrough = False
-        for line, language, text in markdown_blocks(README):
-            if language is None and text.startswith("## "):
-                in_walkthrough = text == "## Try this checkout"
-            elif in_walkthrough:
-                section.append((language, text))
+        section = first_run_section()
         examples = {language: text for language, text in section if language}
         for language in ("json", "sh", "text"):
             self.assertIn(

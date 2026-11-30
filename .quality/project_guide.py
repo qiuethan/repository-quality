@@ -68,35 +68,33 @@ def revision(stamps):
     return hashlib.sha256(json.dumps(stamps, sort_keys=True).encode()).hexdigest()
 
 
+def intro_summary(paragraph):
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", " ".join(paragraph))
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)
+    return sentences[0] if len(sentences[0]) >= 80 else " ".join(sentences[:2])
+
+
 def introduction(markdown):
     """Read the project heading and opening prose, skipping badges and fenced examples."""
     heading = ""
     paragraph = []
-    fenced = False
-    for raw in markdown.splitlines():
-        line = raw.strip()
-        if line.startswith(("```", "~~~")):
+    for kind, line in walkthrough_lines(markdown):
+        line = line.strip()
+        if kind != "text" or not line:
             if paragraph:
                 break
-            fenced = not fenced
-            continue
-        if fenced:
             continue
         if line.startswith("# "):
-            if not heading:
-                heading = line[2:].strip()
+            heading = heading or line[2:].strip()
             continue
-        if line.startswith("#") or (paragraph and not line):
+        if line.startswith("#"):
             break
-        if line and not line.startswith(("!", "[!", "<", "|", "---")):
+        if not line.startswith(("!", "[!", "<", "|", "---")):
             paragraph.append(line)
-    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", " ".join(paragraph))
-    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)
-    return heading, sentences[0] if len(sentences[0]) >= 80 else " ".join(sentences[:2])
+    return heading, intro_summary(paragraph)
 
 
-def python_examples(data):
-    tree = ast.parse(data)
+def imported_symbols(tree):
     imports = {}
     for node in tree.body:
         if isinstance(node, ast.ImportFrom) and node.module:
@@ -105,59 +103,81 @@ def python_examples(data):
                     "." * node.level + node.module,
                     alias.name,
                 )
+    return imports
+
+
+def assertion_operands(stmt):
+    if (
+        isinstance(stmt, ast.Assert)
+        and isinstance(stmt.test, ast.Compare)
+        and len(stmt.test.ops) == 1
+        and isinstance(stmt.test.ops[0], ast.Eq)
+    ):
+        return stmt.test.left, stmt.test.comparators[0]
+    elif (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Call)
+        and isinstance(stmt.value.func, ast.Attribute)
+        and stmt.value.func.attr == "assertEqual"
+        and len(stmt.value.args) == 2
+    ):
+        return stmt.value.args
+    else:
+        return None
+
+
+def literal_example(stmt, test_name, imports, local_names):
+    operands = assertion_operands(stmt)
+    if not operands:
+        return None
+    call, expected = operands
+    if (
+        not isinstance(call, ast.Call)
+        or not isinstance(call.func, ast.Name)
+        or call.func.id in local_names
+        or call.func.id not in imports
+    ):
+        return None
+    try:
+        for arg in [*call.args, *(kw.value for kw in call.keywords), expected]:
+            ast.literal_eval(arg)
+    except (ValueError, TypeError, SyntaxError):
+        return None
+    module, symbol = imports[call.func.id]
+    return {
+        "module": module,
+        "symbol": symbol,
+        "call": ast.unparse(call),
+        "expected": ast.unparse(expected),
+        "line": stmt.lineno,
+        "test": test_name,
+    }
+
+
+def test_local_names(test):
+    local_names = {n.arg for n in ast.walk(test.args) if isinstance(n, ast.arg)}
+    local_names.update(
+        n.id
+        for n in ast.walk(test)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+    )
+    return local_names
+
+
+def python_examples(data):
+    tree = ast.parse(data)
+    imports = imported_symbols(tree)
     examples = []
     for test in ast.walk(tree):
         if not isinstance(
             test, (ast.FunctionDef, ast.AsyncFunctionDef)
         ) or not test.name.startswith("test_"):
             continue
-        local_names = {n.arg for n in ast.walk(test.args) if isinstance(n, ast.arg)}
-        local_names.update(
-            n.id
-            for n in ast.walk(test)
-            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
-        )
-        for stmt in test.body:
-            if (
-                isinstance(stmt, ast.Assert)
-                and isinstance(stmt.test, ast.Compare)
-                and len(stmt.test.ops) == 1
-                and isinstance(stmt.test.ops[0], ast.Eq)
-            ):
-                call, expected = stmt.test.left, stmt.test.comparators[0]
-            elif (
-                isinstance(stmt, ast.Expr)
-                and isinstance(stmt.value, ast.Call)
-                and isinstance(stmt.value.func, ast.Attribute)
-                and stmt.value.func.attr == "assertEqual"
-                and len(stmt.value.args) == 2
-            ):
-                call, expected = stmt.value.args
-            else:
-                continue
-            if (
-                not isinstance(call, ast.Call)
-                or not isinstance(call.func, ast.Name)
-                or call.func.id in local_names
-                or call.func.id not in imports
-            ):
-                continue
-            try:
-                for arg in [*call.args, *(kw.value for kw in call.keywords), expected]:
-                    ast.literal_eval(arg)
-            except (ValueError, TypeError, SyntaxError):
-                continue
-            module, symbol = imports[call.func.id]
-            examples.append(
-                {
-                    "module": module,
-                    "symbol": symbol,
-                    "call": ast.unparse(call),
-                    "expected": ast.unparse(expected),
-                    "line": stmt.lineno,
-                    "test": test.name,
-                }
-            )
+        local_names = test_local_names(test)
+        for statement in test.body:
+            example = literal_example(statement, test.name, imports, local_names)
+            if example:
+                examples.append(example)
     return examples
 
 
@@ -222,46 +242,60 @@ def worked_examples(inputs, files, tests):
     return features
 
 
-def documented_tasks(markdown):
-    """Use existing task headings that have an actual shell or code example."""
-    sections = []
-    section = None
+def walkthrough_lines(markdown):
     fence = None
     for line in markdown.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            marker = line.lstrip()[:3]
-            if fence is None:
-                fence = marker
-                if section is not None:
-                    section["blocks"].append(("code", []))
-            elif fence == marker:
-                fence = None
-                if section is not None:
-                    section["blocks"].append(("text", []))
-            continue
-        if not fence and line.startswith("#"):
-            section = None
-            match = re.fullmatch(r"##\s+(.+)", line)
-            if match:
-                section = {"title": match[1], "blocks": [("text", [])]}
-                sections.append(section)
-        elif section is not None:
-            section["blocks"][-1][1].append(line)
-    tasks = {}
-    for section in sections:
-        blocks = []
-        for kind, lines in section["blocks"]:
-            content = "\n".join(lines).strip()
-            if not content:
-                continue
-            if kind == "code":
-                blocks.append((kind, content))
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence and marker and marker[1].startswith(fence) and not marker[2].strip():
+            fence = None
+            yield "text-start", ""
+        elif not fence and marker:
+            fence = marker[1]
+            yield "code-start", ""
+        else:
+            yield ("code" if fence else "text"), line
+
+
+def readme_sections(markdown):
+    section = None
+    for kind, line in walkthrough_lines(markdown):
+        if kind == "text" and line.startswith("#"):
+            if section:
+                yield section
+            heading = re.fullmatch(r"##\s+(.+)", line)
+            section = (
+                {"title": heading[1], "blocks": [("text", [])]} if heading else None
+            )
+        elif section:
+            if kind.endswith("-start"):
+                section["blocks"].append((kind.split("-")[0], []))
             else:
-                blocks.extend(
-                    (kind, paragraph.strip())
-                    for paragraph in re.split(r"\n\s*\n", content)
-                    if not paragraph.lstrip().startswith(("|", "<", "!"))
-                )
+                section["blocks"][-1][1].append(line)
+    if section:
+        yield section
+
+
+def walkthrough_blocks(section):
+    blocks = []
+    for kind, lines in section["blocks"]:
+        content = "\n".join(lines).strip()
+        if not content:
+            continue
+        if kind == "code":
+            blocks.append((kind, content))
+        else:
+            blocks.extend(
+                (kind, paragraph.strip())
+                for paragraph in re.split(r"\n\s*\n", content)
+                if not paragraph.lstrip().startswith(("|", "<", "!"))
+            )
+    return blocks
+
+
+def documented_tasks(markdown):
+    tasks = {}
+    for section in readme_sections(markdown):
+        blocks = walkthrough_blocks(section)
         if not any(kind == "code" for kind, _ in blocks):
             continue
         intro = next((text for kind, text in blocks if kind == "text"), "")
@@ -314,16 +348,7 @@ def implementation_steps(inputs, files, feature):
     return steps
 
 
-def build_guide(root, files):
-    inputs = Inputs(root, files)
-    readme = next(
-        (p.name for p in root.iterdir() if p.name.lower() == "readme.md"), "README.md"
-    )
-    markdown = (inputs.read(readme) or b"").decode("utf-8-sig", "replace")
-    heading, about = introduction(markdown)
-    package = inputs.metadata("package.json")
-    name = heading or package.get("name") or root.name
-    about = about or package.get("description") or ""
+def project_policy(inputs, root):
     policy = None
     policy_error = ""
     if (
@@ -336,59 +361,86 @@ def build_guide(root, files):
             policy = validate(raw.decode(), root)
         except (TypeError, ValueError, OSError) as error:
             policy_error = str(error)
+    return policy, policy_error
+
+
+def include_public_functions(inputs, application, examples):
+    candidates = sorted(
+        (f for f in application if not is_test(f)),
+        key=lambda f: (
+            Path(f).stem not in {"main", "app", "index", "__main__"},
+            len(Path(f).parts),
+            f,
+        ),
+    )
+    for file in candidates[:5]:
+        for symbol, item in public_functions(inputs, file).items():
+            if not symbol.startswith("_"):
+                examples.setdefault(
+                    file + "#" + symbol, {"file": file, "item": item, "rows": []}
+                )
+        if len(examples) >= 12:
+            break
+
+
+def application_features(inputs, files):
+    application = [f for f in files if not f.startswith(".quality/")]
+    tests = [f for f in application if is_test(f)]
+    examples = worked_examples(inputs, set(application), tests)
+    include_public_functions(inputs, application, examples)
+    for feature in examples.values():
+        feature["steps"] = implementation_steps(inputs, set(application), feature)
+    return examples
+
+
+def attach_task_handlers(inputs, tasks, files):
+    handlers = {
+        "init": ("setup", "install"),
+        "inspect": ("inspection", "inspect_repo"),
+        "docs": ("doc_reader", "serve"),
+        "replay": ("replay", "replay_case"),
+    }
+    for task in tasks.values():
+        commands = "\n".join(text for kind, text in task["blocks"] if kind == "code")
+        command = re.search(r"(?:^|\s)\./quality (\w+)", commands)
+        if not command or command[1] not in handlers:
+            continue
+        module, symbol = handlers[command[1]]
+        file = f".quality/{module}.py"
+        if file in files:
+            item = public_functions(inputs, file).get(symbol)
+            if item:
+                task["implementation"] = {
+                    "file": file,
+                    "symbol": symbol,
+                    "doc": item["doc"],
+                }
+
+
+def project_identity(root, inputs):
+    readme = next(
+        (p.name for p in root.iterdir() if p.name.lower() == "readme.md"), "README.md"
+    )
+    markdown = (inputs.read(readme) or b"").decode("utf-8-sig", "replace")
+    heading, about = introduction(markdown)
+    package = inputs.metadata("package.json")
+    name = heading or package.get("name") or root.name
+    about = about or package.get("description") or ""
+    return name, about, markdown
+
+
+def build_guide(root, files):
+    inputs = Inputs(root, files)
+    name, about, markdown = project_identity(root, inputs)
+    policy, policy_error = project_policy(inputs, root)
     # In an adopted repository, begin with the application's own behavior.
     toolkit = "quality verify" in str(about) and (
         policy is not None or bool(policy_error)
     )
-    application = [f for f in files if not f.startswith(".quality/")]
-    tests = [f for f in application if is_test(f)]
-    examples = {} if toolkit else worked_examples(inputs, set(application), tests)
-    if not toolkit:
-        candidates = sorted(
-            (f for f in application if not is_test(f)),
-            key=lambda f: (
-                Path(f).stem not in {"main", "app", "index", "__main__"},
-                len(Path(f).parts),
-                f,
-            ),
-        )
-        for file in candidates[:5]:
-            for symbol, item in public_functions(inputs, file).items():
-                if not symbol.startswith("_"):
-                    examples.setdefault(
-                        file + "#" + symbol, {"file": file, "item": item, "rows": []}
-                    )
-            if len(examples) >= 12:
-                break
-        for feature in examples.values():
-            feature["steps"] = implementation_steps(inputs, set(application), feature)
+    examples = {} if toolkit else application_features(inputs, files)
     tasks = documented_tasks(markdown)
     if toolkit:
-        # The verifier owns these operations. Attach the running checkout's handler
-        # documentation only when that handler is present in this project.
-        handlers = {
-            "init": ("setup", "install"),
-            "inspect": ("inspection", "inspect_repo"),
-            "docs": ("doc_reader", "serve"),
-            "replay": ("replay", "replay_case"),
-        }
-        for task in tasks.values():
-            commands = "\n".join(
-                text for kind, text in task["blocks"] if kind == "code"
-            )
-            command = re.search(r"(?:^|\s)\./quality (\w+)", commands)
-            if not command or command[1] not in handlers:
-                continue
-            module, symbol = handlers[command[1]]
-            file = f".quality/{module}.py"
-            if file in files:
-                item = public_functions(inputs, file).get(symbol)
-                if item:
-                    task["implementation"] = {
-                        "file": file,
-                        "symbol": symbol,
-                        "doc": item["doc"],
-                    }
+        attach_task_handlers(inputs, tasks, files)
     return {
         "name": str(name),
         "about": str(about),

@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "bad": "d43f0ac6c312a78505b3868d862b811ef78ee3a2",
+  "good": "687cec07a5a118e1ea383a40f97b23878c964ec8",
+  "fixtures": [
+    "tests/test_quality.py"
+  ],
+  "argv": [
+    "{python}",
+    "-B",
+    "tests/test_quality.py",
+    "-v",
+    "QualityCLI.test_coverage_requires_executed_lines_within_its_declared_scope"
+  ],
+  "failure_contains": [
+    "AssertionError: 0 != 1",
+    "hits=0"
+  ],
+  "success_contains": [
+    "test_coverage_requires_executed_lines_within_its_declared_scope",
+    "Ran 1 test",
+    "OK"
+  ]
+}
