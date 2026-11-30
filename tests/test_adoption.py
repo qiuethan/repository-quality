@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 TOOL = Path(__file__).resolve().parents[1] / "quality"
 
@@ -42,6 +43,137 @@ class AdoptionTests(unittest.TestCase):
             for p in self.repo.rglob("*")
             if p.is_file()
         }
+
+    def test_optional_host_rules_from_two_probe_tools(self):
+        names = (
+            "verification",
+            "independent_review",
+            "code_owner_review",
+            "fresh_approval",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            probe = Path(directory) / "probe"
+            for program in (
+                "#!/bin/sh\ncat rules.json\n",
+                '#!/usr/bin/env python3\nfrom pathlib import Path\nprint(Path("rules.json").read_text())\n',
+            ):
+                probe.write_text(program)
+                probe.chmod(0o755)
+                self.assertEqual(
+                    self.plan("--dry-run")["ci"]["integration"]["hosted_enforcement"],
+                    "unverified",
+                )
+                for value, expected in (
+                    (True, "confirmed"),
+                    (False, "incomplete"),
+                    (None, "unverified"),
+                ):
+                    rules = dict.fromkeys(names, True)
+                    rules["independent_review"] = value
+                    self.put(
+                        "rules.json",
+                        json.dumps({"target": "project/main", "rules": rules}),
+                    )
+                    result = self.plan("--dry-run", "--enforcement-probe", probe)["ci"][
+                        "integration"
+                    ]
+                    self.assertEqual(result["hosted_enforcement"], expected)
+                    self.assertEqual(result["enforcement_evidence"]["rules"], rules)
+                self.put("rules.json", '{"target":"project/main","rules":{}}')
+                self.assertEqual(
+                    self.plan("--dry-run", "--enforcement-probe", probe)["ci"][
+                        "integration"
+                    ]["hosted_enforcement"],
+                    "unverified",
+                )
+                (self.repo / "rules.json").unlink()
+                self.assertEqual(
+                    self.plan("--dry-run", "--enforcement-probe", probe)["ci"][
+                        "integration"
+                    ]["hosted_enforcement"],
+                    "unverified",
+                )
+
+    def test_github_probe_checks_trusted_app_and_bypasses(self):
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                self.repo,
+                "remote",
+                "add",
+                "origin",
+                "git@github.com:team/example.git",
+            ],
+            check=True,
+        )
+        base = "repos/team/example"
+        remote = {
+            base: {"default_branch": "release/v1"},
+            base + "/branches/release%2Fv1": {"protected": True},
+            base + "/rules/branches/release%2Fv1": [
+                [
+                    {
+                        "type": "required_status_checks",
+                        "ruleset_id": 1,
+                        "parameters": {
+                            "required_status_checks": [
+                                {
+                                    "context": "Repository verification",
+                                    "integration_id": 15368,
+                                }
+                            ]
+                        },
+                    },
+                    {
+                        "type": "pull_request",
+                        "ruleset_id": 1,
+                        "parameters": {
+                            "required_approving_review_count": 1,
+                            "require_code_owner_review": True,
+                            "dismiss_stale_reviews_on_push": True,
+                        },
+                    },
+                ]
+            ],
+            base + "/rulesets/1": {"enforcement": "active", "bypass_actors": []},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            gh = Path(directory) / "gh"
+            gh.write_text(
+                "#!/usr/bin/env python3\nimport json, sys\nfrom pathlib import Path\n"
+                'assert sys.argv[1:4] == ["api", "--hostname", "github.com"]\n'
+                'data = json.loads(Path("remote.json").read_text())\n'
+                'if sys.argv[-1].endswith("/protection"):\n'
+                '    sys.exit("gh: Branch not protected (HTTP 404)")\n'
+                "print(json.dumps(data[sys.argv[-1]]))\n"
+            )
+            gh.chmod(0o755)
+            with patch.dict(
+                os.environ, PATH=directory + os.pathsep + os.environ["PATH"]
+            ):
+
+                def read():
+                    self.put("remote.json", json.dumps(remote))
+                    return self.plan("--dry-run", "--enforcement-probe", "github")[
+                        "ci"
+                    ]["integration"]["enforcement_evidence"]
+
+                result = read()
+                self.assertEqual(result["status"], "confirmed")
+                self.assertEqual(
+                    result["target"],
+                    "https://github.com/team/example/tree/release%2Fv1",
+                )
+                remote[base + "/rules/branches/release%2Fv1"][0][0]["parameters"][
+                    "required_status_checks"
+                ][0]["integration_id"] = 42
+                self.assertIs(read()["rules"]["verification"], False)
+                remote[base + "/rulesets/1"]["bypass_actors"] = [{"actor_id": 7}]
+                self.assertEqual(read()["status"], "unverified")
+                del remote[base + "/rulesets/1"]
+                self.assertEqual(read()["status"], "unverified")
 
     def test_cargo_adoption_follows_the_declared_pr_command_and_directory(self):
         self.put("engine/Cargo.toml", '[package]\nname = "engine"\nversion = "0.1.0"\n')

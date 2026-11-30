@@ -39,7 +39,7 @@
       "id": "installer-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_adoption.py"],
-      "applies_to": [".quality/adoption.py", ".quality/inspection.py", ".quality/integration.py", ".quality/workflows.py", ".quality/setup.py", ".quality/runner.py", "tests/test_adoption.py"]
+      "applies_to": [".quality/adoption.py", ".quality/inspection.py", ".quality/integration.py", ".quality/github_enforcement.py", ".quality/workflows.py", ".quality/setup.py", ".quality/runner.py", "tests/test_adoption.py"]
     },
     {
       "id": "pr-report-tests",

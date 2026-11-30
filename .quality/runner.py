@@ -466,6 +466,11 @@ def main(distribution):
     )
     init.add_argument("--dry-run", action="store_true")
     init.add_argument(
+        "--enforcement-probe",
+        metavar="github|PATH",
+        help="read live merge requirements using GitHub or a trusted probe executable",
+    )
+    init.add_argument(
         "--enable-intent",
         action="append",
         default=[],
@@ -555,6 +560,7 @@ def main(distribution):
                 thin=args.thin or bool(args.pin),
                 release=args.release,
                 check_files=args.add_check,
+                enforcement_probe=args.enforcement_probe,
             )
             return 0
         return verify(
