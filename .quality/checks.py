@@ -86,7 +86,7 @@ def execute(argv, cwd, timeout, *, env=None, markers=()):
         return result
 
 
-def junit_report(path, minimum):
+def junit_report(path, minimum, required_cases=()):
     try:
         tree = ET.parse(path).getroot()
     except (OSError, ET.ParseError) as e:
@@ -94,10 +94,21 @@ def junit_report(path, minimum):
     if tree.tag not in {"testsuite", "testsuites"}:
         raise ValueError("invalid JUnit root element")
     cases = list(tree.iter("testcase"))
+    suites = [tree]
+    suite_case_count = 0
+    while suites:
+        suite = suites.pop()
+        if suite.tag == "testsuite":
+            suite_case_count += len(suite.findall("testcase"))
+        suites.extend(suite.findall("testsuite"))
+        suites.extend(suite.findall("testsuites"))
+    if suite_case_count != len(cases):
+        raise ValueError("JUnit testcase outside the suite hierarchy")
     problems = [
         c.get("name", "(unnamed)")
         for c in cases
         if any(c.find(tag) is not None for tag in ("error", "failure", "skipped"))
+        or c.get("status", "").lower() in {"notrun", "disabled", "skipped"}
     ]
     totals = ("errors", "failures", "skipped", "disabled")
     reported_problem = any(
@@ -122,6 +133,12 @@ def junit_report(path, minimum):
         raise ValueError(
             f"JUnit recorded {len(cases)} tests, expected at least {minimum}"
         )
+    executed = {(case.get("classname", ""), case.get("name")) for case in cases}
+    for case in required_cases:
+        if (case["classname"], case["name"]) not in executed:
+            raise ValueError(
+                f"missing required test case {case['classname']!r} / {case['name']!r}"
+            )
     return len(cases)
 
 
@@ -175,7 +192,11 @@ def command(check, root, changed=None):
         result = execute(argv, cwd, check.get("timeout", 300))
         if result["status"] == "passed" and check["kind"] == "junit":
             try:
-                result["tests"] = junit_report(report, check.get("minimum_tests", 1))
+                result["tests"] = junit_report(
+                    report,
+                    check.get("minimum_tests", 1),
+                    check.get("required_cases", ()),
+                )
                 result["detail"] = f"{result['tests']} test case(s) passed"
             except ValueError as e:
                 result.update(status="failed", detail=str(e))

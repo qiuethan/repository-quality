@@ -9,18 +9,24 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from adoption import adoption
-from checks import inside
+from checks import inside, unique_keys
 from inspection import inspect_repo
 from integration import integration_preview, render_integration
 from pattern_catalog import RULES, preview, render_preview
 from rule_packs import load_packs
 from thin import content_digest, runtime_store, validate_tag
 
+# v0.1.0 uses the same launcher protocol; its module description differs.
+V010_LAUNCHER_SHA256 = (
+    "57e60ffb3c62cb0994355d0f014ae45978490a033ca3bf0c908b7563109b74d2"
+)
+
 FILES = (
     "quality",
     ".quality/runner.py",
     ".quality/replay.py",
     ".quality/checks.py",
+    ".quality/comment_review.py",
     ".quality/feedback.py",
     ".quality/patterns.py",
     ".quality/pattern_catalog.py",
@@ -265,17 +271,20 @@ def install(
     packs=(),
     thin=False,
     release=None,
+    check_files=(),
 ):
     target = target.resolve()
     inventory = inspect_repo(target)
     proposed, decisions = adoption(target, inventory)
     launcher = (origin / ".quality/thin.py").read_bytes()
     existing = managed_path(target, "quality")
-    thin = (
-        thin
-        or release is not None
-        or (existing.is_file() and existing.read_bytes() == launcher)
-    )
+    installed = existing.read_bytes() if existing.is_file() else None
+    if (
+        installed is not None
+        and hashlib.sha256(installed).hexdigest() == V010_LAUNCHER_SHA256
+    ):
+        launcher = installed
+    thin = thin or release is not None or installed == launcher
     contents = (
         {"quality": launcher, ".quality-version": (pin + "\n").encode()}
         if thin
@@ -312,7 +321,7 @@ def install(
             raise ValueError(
                 f"no applicable analyzer for intent {intent!r}; inspect the preview or supply a rule pack"
             )
-        # A selected parent already scans its descendants for the same rule.
+        # Native rules cover descendants. Each custom analyzer has its own working directory.
         for row in matches:
             if row["id"] and (
                 row["provider"] == "checkstyle"
@@ -332,6 +341,23 @@ def install(
         row = by_id[name]
         if row["edit"]:
             additions.append(row["edit"]["value"])
+    by_check_id = {c["id"]: c for c in [*manifest["checks"], *additions]}
+    for path in check_files:
+        check = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys
+        )
+        validate(
+            json.dumps({"version": 1, "checks": [check]}), target, allow_empty=True
+        )
+        name = check["id"]
+        if name in by_check_id:
+            if by_check_id[name] != check:
+                raise ValueError(
+                    f"{path}: check {name!r} already has a different definition"
+                )
+        else:
+            additions.append(check)
+            by_check_id[name] = check
     updated = None
     if additions:
         manifest["checks"].extend(additions)
@@ -443,7 +469,7 @@ def install(
     if release is not None:
         report["runtime"]["release"] = release
     if ci_action == "preserve" and any(
-        c["kind"] == "anti-pattern" for c in manifest["checks"]
+        c["kind"] in {"anti-pattern", "comment-review"} for c in manifest["checks"]
     ):
         report["review"].append(
             "For changed-line rules in existing PR jobs, fetch the target history and pass the target "

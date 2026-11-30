@@ -6,6 +6,12 @@
   ],
   "checks": [
     {
+      "id": "portability-tests",
+      "kind": "command",
+      "argv": ["{python}", "tests/test_portability.py"],
+      "applies_to": ["README.md", ".quality/setup.py", ".quality/runner.py", ".quality/checks.py", "tests/test_portability.py"]
+    },
+    {
       "id": "anti-pattern-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_patterns.py"],
@@ -27,7 +33,7 @@
       "id": "release-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_release.py"],
-      "applies_to": [".quality/thin.py", ".quality/setup.py", ".quality/runner.py", "scripts/build_release.py", "tests/test_release.py"]
+      "applies_to": [".quality/thin.py", ".quality/setup.py", ".quality/runner.py", "scripts/build_release.py", "tests/test_release.py", "tests/fixtures/v0.1.0"]
     },
     {
       "id": "installer-tests",
@@ -39,7 +45,7 @@
       "id": "pr-report-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_changes.py"],
-      "applies_to": [".quality/changes.py", ".quality/runner.py", ".quality/checks.py", ".quality/setup.py", "tests/test_changes.py"]
+      "applies_to": [".quality/changes.py", ".quality/comment_review.py", ".quality/runner.py", ".quality/checks.py", ".quality/setup.py", "tests/test_changes.py"]
     },
     {
       "id": "typescript-boundary-tests",
@@ -66,6 +72,9 @@
       "root": ".quality",
       "source": "checks.py",
       "forbid": ["runner.py", "setup.py", "boundaries.py"]
-    }
+    },
+    {"id": "lint-git-conflict-markers", "kind": "anti-pattern", "rule": "git/conflict-markers", "cwd": ".", "mode": "block"},
+    {"kind": "comment-review", "id": "comments", "mode": "review", "filenames": ["*.py", "*.cjs", "quality"], "prefixes": ["# ", "// "]},
+    {"kind": "artifact", "id": "offline-parser-digest", "path": ".quality/vendor/pyyaml.zip", "sha256": "6cb8d0a93f74217258a6b42b55ada73c39f8dbbed1b9939748f85acae932f356"}
   ]
 }

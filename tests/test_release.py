@@ -1,5 +1,6 @@
 """Exercise release packaging and first-use verification with a fresh runtime store."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -100,6 +101,39 @@ class ReleaseTests(unittest.TestCase):
         self.asset.unlink()
         self.invoke(verify, 2)
         self.assertFalse((self.root / "data/repository-quality/runners").exists())
+
+    def test_current_installer_preserves_and_runs_released_launcher(self):
+        # Use the launcher bytes from the published v0.1.0 archive with an updated runtime pin.
+        released = (ROOT / "tests/fixtures/v0.1.0/quality").read_bytes()
+        self.assertEqual(
+            hashlib.sha256(released).hexdigest(),
+            "57e60ffb3c62cb0994355d0f014ae45978490a033ca3bf0c908b7563109b74d2",
+        )
+        self.invoke([ROOT / "quality", "init", self.repo, "--thin", "--json"])
+        launcher = self.repo / "quality"
+        launcher.write_bytes(released)
+        pin = (self.repo / ".quality-version").read_text().strip()
+        subprocess.run(
+            [ROOT / "quality", "install-runtime", "--pin", pin],
+            env=self.env,
+            cwd=self.root,
+            capture_output=True,
+            check=True,
+        )
+
+        init = [ROOT / "quality", "init", self.repo, "--json"]
+        for options in (["--dry-run"], []):
+            with self.subTest(options=options):
+                plan = self.invoke([*init, *options])
+                self.assertEqual(plan["runtime"]["mode"], "thin")
+                self.assertEqual(plan["files"], [])
+                self.assertEqual(launcher.read_bytes(), released)
+        verify = [launcher, "verify", "--json"]
+        result = self.invoke(verify)
+        self.assertEqual(result["provenance"]["runner_sha256"], pin)
+        self.assertEqual(result["checks"][0]["id"], "result")
+        (self.repo / "result.txt").unlink()
+        self.assertEqual(self.invoke(verify, 1)["checks"][0]["status"], "failed")
 
     def test_invalid_tag_is_rejected_before_writes(self):
         cmd = self.init.copy()

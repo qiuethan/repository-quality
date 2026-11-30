@@ -20,6 +20,7 @@ from changes import (
     tracked_state,
 )
 from checks import artifact, command, inside, unique_keys
+from comment_review import review_comments
 from feedback import reruns
 from pattern_catalog import RULES
 from patterns import evaluate, renamed_paths
@@ -28,8 +29,16 @@ from rule_packs import validate_adapter
 from setup import install, install_runtime, runner_digest
 
 FIELDS = {
+    "comment-review": {"cwd", "filenames", "prefixes", "mode"},
     "command": {"argv", "cwd", "timeout", "applies_to"},
-    "junit": {"argv", "cwd", "timeout", "minimum_tests", "applies_to"},
+    "junit": {
+        "argv",
+        "cwd",
+        "timeout",
+        "minimum_tests",
+        "required_cases",
+        "applies_to",
+    },
     "coverage": {"argv", "cwd", "timeout", "applies_to", "source_root"},
     "artifact": {"path", "sha256"},
     "anti-pattern": {"cwd", "rule", "mode", "checkstyle"},
@@ -108,12 +117,45 @@ def validate(raw, root, allow_empty=False):
             inside(root, c.get("cwd", "."))
             if kind == "junit" and not any("{junit}" in a for a in c["argv"]):
                 raise ValueError(f"{name}: the JUnit command must write to {{junit}}")
+            if "required_cases" in c:
+                cases = c["required_cases"]
+                if (
+                    not isinstance(cases, list)
+                    or not cases
+                    or any(
+                        not isinstance(case, dict)
+                        or case.keys() != {"classname", "name"}
+                        or not isinstance(case["classname"], str)
+                        or not isinstance(case["name"], str)
+                        or not case["name"].strip()
+                        for case in cases
+                    )
+                ):
+                    raise ValueError(
+                        f"{name}: required_cases needs classname/name pairs"
+                    )
+                if len({(case["classname"], case["name"]) for case in cases}) != len(
+                    cases
+                ):
+                    raise ValueError(f"{name}: duplicate required case")
             if kind == "coverage":
                 inside(root, c.get("source_root", "."))
                 if not any("{coverage}" in a for a in c["argv"]):
                     raise ValueError(
                         f"{name}: coverage command must write to {{coverage}}"
                     )
+        elif kind == "comment-review":
+            inside(root, c.get("cwd", "."))
+            if c.get("mode") != "review":
+                raise ValueError(f"{name}: comment-review requires review mode")
+            if not strings(c.get("filenames")) or any(
+                "/" in f or "\\" in f for f in c["filenames"]
+            ):
+                raise ValueError(f"{name}: specify basename patterns in filenames")
+            if not strings(c.get("prefixes")) or any(
+                not p.strip() or "\n" in p or "\r" in p for p in c["prefixes"]
+            ):
+                raise ValueError(f"{name}: specify line comment prefixes")
         elif kind == "regression":
             relative_path(c.get("case"))
             inside(root, c["case"])
@@ -211,9 +253,9 @@ def verify(
     before = tracked_state(root) if check_writes else None
     changes, ranges = None, {}
     comparison_error = None
-    lint = any(c["kind"] == "anti-pattern" for c in selected)
+    needs_diff = any(c["kind"] in {"anti-pattern", "comment-review"} for c in selected)
     renames, lint_ranges = {}, {}
-    if base is not None or lint:
+    if base is not None or needs_diff:
         try:
             changes, ranges = compare(
                 root,
@@ -221,7 +263,7 @@ def verify(
                 policy,
                 pr_report=base is not None,
             )
-            if lint and any(f["status"] == "D" for f in changes["files"]):
+            if needs_diff and any(f["status"] == "D" for f in changes["files"]):
                 renames = renamed_paths(root, changes["base"])
         except ComparisonBaseError as exc:
             comparison_error = str(exc)
@@ -233,6 +275,10 @@ def verify(
             if check["kind"] == "anti-pattern":
                 result = evaluate(
                     root, check, changes, lint_ranges, renames, comparison_error
+                )
+            elif check["kind"] == "comment-review":
+                result = review_comments(
+                    root, check, changes, renames, comparison_error
                 )
             elif check["kind"] == "coverage":
                 scoped = {p: lines for p, lines in ranges.items() if applies(check, p)}
@@ -410,6 +456,14 @@ def main(distribution):
         help="install a thin launcher that fetches its pinned private release on first use",
     )
     init.add_argument("--config", type=Path, help="use an explicit quality.json")
+    init.add_argument(
+        "--add-check",
+        action="append",
+        type=Path,
+        default=[],
+        metavar="PATH",
+        help="install one check from a JSON file alongside existing policy (repeatable)",
+    )
     init.add_argument("--dry-run", action="store_true")
     init.add_argument(
         "--enable-intent",
@@ -500,6 +554,7 @@ def main(distribution):
                 args.rule_pack,
                 thin=args.thin or bool(args.pin),
                 release=args.release,
+                check_files=args.add_check,
             )
             return 0
         return verify(

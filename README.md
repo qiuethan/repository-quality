@@ -4,6 +4,8 @@ Repository Quality gives contributors and coding agents one command, `./quality 
 
 The runner requires Python 3.9+. Workflow inspection includes an offline YAML parser. The Python and TypeScript import checks are implemented here. TypeScript analysis uses Node and the consuming project's TypeScript installation.
 
+**Portability is a product requirement.** The shared verifier installs and evaluates checks that projects can implement with their choice of language and tools. Project-owned checks and opt-in rule packs carry stack-specific logic. Contributors verify new capabilities across tools. [Repository requirements](AGENTS.md#portability-requirement)
+
 The research catalog tracks each technique's fit, implementation status, and the next pilot evaluation. [Catalog and delivery status](docs/repository-quality-catalog.md#how-the-catalog-feeds-the-installer)
 
 ## Try this checkout
@@ -18,6 +20,8 @@ cd repository-quality
 ./quality verify --json
 ./quality verify --base HEAD
 ```
+
+The verifier’s own `quality.json` is an installed policy. Alongside its tests, it reviews comments above changed code, blocks new merge-conflict markers, and checks the vendored parser against its pinned digest. Run `./quality verify --base origin/main` to see those checks on this branch. [Verifier policy](quality.json)
 
 ## Adopt it in a repository
 
@@ -39,6 +43,30 @@ The installer writes a launcher, source under `.quality/`, a project-owned `qual
 Selection starts with a root `make check` when the inspected recipes qualify. Otherwise it considers standard package scripts, supported pytest setups, and literal `cargo test` commands declared in PR CI in a directory containing `Cargo.toml`. The Rust adapter preserves the CI arguments. Multiple variants, filtered or compile-only commands, and jobs that depend on CI environment or services require review. Fixers, recognized failure-masking commands, opaque package wrappers, and specialized suites are presented for review. Guarded CI builds keep their original setup. A maintainer should review the scope of each selected command and supply project-specific paths for `verify --base`, especially for Make aggregates and Rust workspace members. Static inspection can identify visible conventions and hazards. A known-bad change is needed to establish what a gate actually catches.
 
 An empty policy fails verification. Supply an explicit policy with `--config path/to/quality.json` to install your own selection. An existing policy takes precedence over inferred candidates.
+
+### Install a project-owned check
+
+`--add-check` accepts a JSON file containing one check and adds it to a new or existing policy. Repeat the option to install several checks. Reapplying an identical definition is safe. A different definition with the same ID stops installation so the owner can review it.
+
+In this example, `project/` is an existing repository and `access-check.json` contains the JSON shown below. Run these commands from the verifier checkout with both paths relative to that directory.
+
+```sh
+./quality init project --add-check access-check.json --dry-run
+./quality init project --add-check access-check.json
+```
+
+For example, a project can require evidence that an ordinary member cannot change a protected field. The project supplies the executable and chooses how to inspect its permissions. Here it produces JUnit XML, a report format that many tools can emit.
+
+```json
+{
+  "id": "protected-field-permissions",
+  "kind": "junit",
+  "argv": ["./checks/permissions", "{junit}"],
+  "required_cases": [{"classname": "permissions", "name": "ordinary-member-denied"}]
+}
+```
+
+Install the executable in the project before running `./quality verify`. The runner supplies a fresh report path and requires a successful command, a valid report, and the named case. A different passing test cannot satisfy that requirement. Match `classname` and `name` exactly, using an empty classname for producers that omit it. Use a separate check for source findings when deployed permissions require independent evidence. Projects whose native checker already signals failure reliably can use `kind: "command"` with its ordinary argument list.
 
 ### Install from a private release
 
@@ -117,6 +145,22 @@ Locally, `./quality verify` checks staged, unstaged and nonignored untracked cha
 
 For a recurring project-specific defect, keep a [replay case](#replay-historical-defects) in `regressions/*.json`. The preview shows the historical proof command and offers a live regression check once the named fixtures exist. That check runs the recipe's focused command on the working tree and requires both exit zero and its expected output markers. Put setup in the project's bootstrap. Use `./quality replay regressions/<case>.json` separately to establish the historical failure and passing control.
 
+### Review comments above edited code
+
+Save the following check as `comments.json`, choose the filename patterns and full-line comment prefixes used in your repository, and install it with `./quality init /path/to/project --add-check comments.json`. A prefix can be specific, such as `"// Invariant:"`, when only selected comments need review.
+
+```json
+{
+  "id": "comments",
+  "kind": "comment-review",
+  "mode": "review",
+  "filenames": ["*.py", "*.cjs", "quality"],
+  "prefixes": ["# ", "// "]
+}
+```
+
+The report points to an unchanged comment when the line immediately below it was inserted, replaced, or deleted. Local verification compares with `HEAD`. Use `--base` to include committed branch changes. This is a text heuristic for existing files. It can miss distant explanations, docstrings, and comments that were already stale at the comparison base. Review the wording and keep it when it still explains the code. An advisory alone leaves the exit status green.
+
 ### Preview integration with existing CI
 
 `./quality init /path/to/project --dry-run` compares the effective policy with the project's GitHub Actions PR jobs. When one job runs the same commands consecutively, in order and in the same directories, the preview identifies the workflow, job, and numbered steps to replace. It prints a single Bash step that runs `./quality verify` from the repository root. The proposed edit is advisory during both preview and installation.
@@ -193,6 +237,7 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 | `artifact` | `path` names a nonempty regular file. Set `sha256` to require the exact approved bytes. A checkpoint presence check alone says nothing about model accuracy. |
 | `imports` | The scanner finds files in `source` and rejects static imports into any `forbid` path. Both scanners can allow specific existing imports through a reviewed baseline. Missing paths, empty source coverage, syntax errors, and unsupported languages fail the check. |
 | `anti-pattern` | A selected native rule examines changed lines in its package. The report includes the base revision, file count, findings and analysis errors. |
+| `comment-review` | Git changes beneath a configured comment prefix prompt a human review. `filenames` selects basenames under the optional `cwd`. |
 | `regression` | The focused command in the named project case runs against current files, exits zero and emits every expected success marker. |
 
 `command` and `junit` accept `cwd` and a timeout in seconds (default 300). Arguments are passed directly to the executable. `{python}` selects the interpreter running the launcher. Activate the project's virtual environment before starting, or invoke `path/to/python quality verify`. Treat policy commands as project code and run untrusted pull requests with restricted credentials.

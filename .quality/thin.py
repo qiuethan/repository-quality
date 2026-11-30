@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone consumer launcher. Its only dependencies are in the standard library."""
+"""Locate and run the consuming repository's pinned verifier."""
 
 import hashlib
 import json
