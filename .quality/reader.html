@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>@@TITLE@@ · Repository Quality</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --paper: #fdfcf8;
+  --ink: #202e28;
+  --muted: #526157;
+  --rule: #d5dcd3;
+  --accent: #245940;
+  --tint: #edf2e9;
+  --sans: "Instrument Sans", "Avenir Next", system-ui, sans-serif;
+  --serif: "Iowan Old Style", Georgia, serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 1.5rem; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.65 var(--sans); }
+a, summary { color: var(--accent); text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+[hidden] { display: none !important; }
+.skip { position: absolute; left: 1rem; top: -6rem; background: white; padding: .5rem; z-index: 2; }
+.skip:focus { top: .5rem; }
+.top { border-bottom: 1px solid var(--rule); }
+.bar { max-width: 72rem; margin: auto; padding: .4rem clamp(1.25rem, 4vw, 3rem); display: flex; gap: 2rem; align-items: center; }
+.brand { display: inline-flex; gap: .5rem; align-items: center; font-weight: 700; font-size: .96rem; }
+.brand svg { width: 24px; height: 24px; color: var(--accent); }
+.top nav { display: flex; gap: 1.25rem; }
+.top nav a { color: var(--muted); padding: .7rem 0; text-decoration: none; border-bottom: 2px solid transparent; font-size: .9rem; }
+.top nav a[aria-current], .top nav a:hover { color: var(--accent); border-color: var(--accent); }
+#sync { margin-left: auto; color: var(--muted); font-size: .78rem; }
+#sync.off { color: #864700; }
+main { max-width: 51rem; padding: clamp(2rem, 6vw, 4.5rem) 1.3rem 5rem; margin: auto; overflow-wrap: anywhere; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, .starter h3 { font-family: var(--serif); font-weight: 500; text-wrap: balance; }
+h1 { font-size: clamp(2.4rem, 5vw, 3.7rem); line-height: 1.09; letter-spacing: -.035em; margin-bottom: 1rem; }
+h2 { font-size: 1.7rem; line-height: 1.25; margin-bottom: .8rem; }
+h3 { font-size: 1.07rem; line-height: 1.4; margin-bottom: .4rem; }
+.lead, .narrative > p:first-child { color: #364a3c; font: 1.35rem/1.5 var(--serif); }
+section, .continue { margin-top: 2.1rem; padding-top: 1.5rem; border-top: 1px solid var(--rule); }
+main p + p, .walkthrough > p, .walkthrough > pre { margin-top: 1rem; }
+.metadata, .breadcrumb, .attribution, .references, small { color: var(--muted); font-size: .86rem; }
+.breadcrumb { font-family: var(--mono); }
+.back { display: inline-block; margin-bottom: 1.3rem; font-size: .9rem; }
+.back::before { content: "← " / ""; }
+.starter { background: var(--tint); padding: clamp(1.2rem, 3vw, 1.8rem); border-left: 3px solid var(--accent); }
+.starter h3 { font-size: 1.7rem; }
+.start-link { display: inline-block; background: var(--accent); color: white; border-radius: 4px; padding: .55rem .95rem; text-decoration: none; margin-top: 1rem; }
+.topics, .files { list-style: none; padding: 0; margin: 0; }
+.topics li, .files li { border-bottom: 1px solid var(--rule); padding: .85rem 0; }
+.topics li:last-child { border: 0; }
+.topics a, .contents strong { font-weight: 650; }
+.topics p, .contents p { font-size: .94rem; color: var(--muted); }
+.continue a { font-weight: 600; }
+code { background: #edf0ea; border-radius: .2rem; padding: .08em .28em; font: .85em/1.5 var(--mono); }
+pre { font: .83rem/1.65 var(--mono); background: #f0f1ec; padding: .9rem; overflow: auto; tab-size: 4; }
+pre code { background: none; font: inherit; padding: 0; }
+.example-code { white-space: pre-wrap; margin: .8rem 0; }
+details { padding: .75rem 0; margin: 1.5rem 0; border-block: 1px solid var(--rule); }
+summary { cursor: pointer; font-weight: 600; }
+.file-map nav a { display: block; padding: .25rem 1em; }
+.file-map nav a[aria-current] { font-weight: bold; }
+.source-line { display: block; min-width: max-content; }
+.source-line > span { display: inline-block; width: 3.4em; color: var(--muted); user-select: none; }
+.source-line:target { background: #daead1; }
+.journey, .facts { padding-left: 1.6rem; }
+.journey li, .facts li { padding-left: .3rem; margin: .7rem 0; }
+.journey li::marker { color: var(--accent); font-weight: bold; }
+.case { background: var(--tint); padding: 1rem 1.2rem; }
+.inputs { display: flex; gap: .5rem; flex-wrap: wrap; }
+.contents a { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.contents p, .references { margin: .45rem 0 .9rem; }
+.citation { color: var(--muted); font-size: .8rem; margin-left: .4rem; }
+label { display: block; font-weight: 600; margin-bottom: .4rem; }
+input { width: 100%; border: 1px solid #89998d; border-radius: .3rem; padding: .6rem; font: inherit; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+td, th { padding: .5rem; border-bottom: 1px solid var(--rule); }
+@media (max-width: 600px) {
+  .bar { flex-wrap: wrap; gap: 0 1rem; }
+  .top nav { order: 3; width: 100%; }
+  .brand { padding: .45rem 0; }
+  #sync { font-size: .74rem; }
+}
+@media print { .top, .skip, .continue, .back, .file-map { display: none; } main { max-width: none; padding: 0; } }
+</style>
+</head>
+<body data-revision-url="@@REVISION_URL@@" data-revision="@@REVISION@@">
+<a class="skip" href="#reading">Skip to documentation</a>
+<header class="top"><div class="bar">
+<span class="brand"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5c5-1 8 0 11 3 3-3 6-4 11-3v16c-4-1-8 0-11 3-3-3-6-4-11-3zM14 8v16"/></svg>Code reader</span>
+<nav aria-label="Reader"><a href="?"@@OVERVIEW_CURRENT@@>Project overview</a><a href="?view=files"@@FILES_CURRENT@@>Source files</a></nav>
+<span id="sync" role="status"></span></div></header>
+<main id="reading" tabindex="-1">@@BODY@@</main>
+<script>
+const body = document.body;
+const filter = document.querySelector('#filter');
+if (filter) filter.oninput = () => {
+  let any = false;
+  for (const row of document.querySelectorAll('.files li')) {
+    row.hidden = !row.textContent.toLowerCase().includes(filter.value.toLowerCase());
+    if (!row.hidden) any = true;
+  }
+  document.querySelector('#empty').hidden = any;
+};
+function showLine() {
+  if (!/^#L\d+$/.test(location.hash)) return;
+  const source = document.querySelector('#source');
+  const line = document.getElementById(location.hash.slice(1));
+  if (source && line) { source.open = true; line.scrollIntoView({block:'center'}); }
+}
+window.addEventListener('hashchange', showLine);
+document.querySelectorAll('.citation').forEach(a => a.onclick = () => {document.querySelector('#source').open = true;});
+const state = history.state || {};
+if (state.sourceOpen && document.querySelector('#source')) document.querySelector('#source').open = true;
+showLine();
+if (body.dataset.revision) {
+  const sync = document.querySelector('#sync');
+  sync.textContent = 'Following saved edits';
+  async function check() {
+    if (!document.hidden) {
+      try {
+        const result = await fetch(body.dataset.revisionUrl, {cache:'no-store'});
+        if (!result.ok) throw Error();
+        if (await result.json() !== body.dataset.revision) {
+          history.replaceState({sourceOpen:document.querySelector('#source')?.open}, '');
+          location.reload();
+          return;
+        }
+        sync.textContent = 'Following saved edits'; sync.className = '';
+      } catch {
+        sync.textContent = 'Connection lost · retrying'; sync.className = 'off';
+      }
+    }
+    setTimeout(check, body.dataset.revisionUrl.includes("view=guide") ? 3500 : 1600);
+  }
+  setTimeout(check, body.dataset.revisionUrl.includes("view=guide") ? 3500 : 1600);
+}
+</script></body></html>

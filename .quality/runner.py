@@ -742,7 +742,22 @@ def verify(
     return 0 if report["status"] == "passed" else 1
 
 
-def parse_args():
+def add_docs_parser(sub):
+    docs = sub.add_parser("docs", help="open live source documentation in a browser")
+    docs.add_argument("file", nargs="?", help="open this project file in the reader")
+    docs.add_argument(
+        "--no-open",
+        action="store_true",
+        help="serve the reader without launching a browser",
+    )
+    docs.add_argument("--symbol", help="focus on a function or class, e.g. Cart.total")
+    docs.add_argument(
+        "--model",
+        help="generate a prose explanation with this model on the local Ollama server",
+    )
+
+
+def argument_parser():
     parser = argparse.ArgumentParser(
         description="Run the verification policy owned by this repository."
     )
@@ -850,6 +865,7 @@ def parse_args():
     inspect.add_argument(
         "--json", action="store_true", help="emit the structured inventory"
     )
+    add_docs_parser(sub)
     replay = sub.add_parser(
         "replay", help="prove a regression case on a faulty and a fixed Git revision"
     )
@@ -860,7 +876,7 @@ def parse_args():
         help="project directory within a local Git checkout",
     )
     replay.add_argument("--json", action="store_true")
-    return parser.parse_args()
+    return parser
 
 
 def use_shared_runtime(distribution, pin):
@@ -889,30 +905,38 @@ def use_shared_runtime(distribution, pin):
         )
 
 
+def validate_runtime_pin(distribution, pin, args):
+    project_pin = distribution / ".quality-version"
+    installed_pin = (
+        project_pin.read_text(encoding="ascii").strip()
+        if project_pin.exists()
+        else None
+    )
+    for expected in (installed_pin, args.pin, getattr(args, "install_pin", None)):
+        if expected is not None and expected != pin:
+            raise ValueError(
+                f"runner digest mismatch: expected {expected}, found {pin}"
+            )
+    if installed_pin and not args.pin and not args.project:
+        use_shared_runtime(distribution, pin)
+
+
 def main(distribution):
-    args = parse_args()
+    args = argument_parser().parse_args()
     try:
         root = args.project.resolve() if args.project else distribution
         pin = runner_digest(distribution)
-        project_pin = distribution / ".quality-version"
-        installed_pin = (
-            project_pin.read_text(encoding="ascii").strip()
-            if project_pin.exists()
-            else None
-        )
-        for expected in (installed_pin, args.pin, getattr(args, "install_pin", None)):
-            if expected is not None and expected != pin:
-                raise ValueError(
-                    f"runner digest mismatch: expected {expected}, found {pin}"
-                )
-        if installed_pin and not args.pin and not args.project:
-            use_shared_runtime(distribution, pin)
+        validate_runtime_pin(distribution, pin, args)
         if args.action == "checks":
             list_checks(root, args.json)
             return 0
         if args.action == "install-runtime":
             print(install_runtime(distribution, pin))
             return 0
+        if args.action == "docs":
+            from doc_reader import serve
+
+            return serve(root, args.file, args.symbol, args.model, not args.no_open)
         if args.action == "replay":
             from replay import render_replay, replay_case
 

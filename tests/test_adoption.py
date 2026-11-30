@@ -172,6 +172,12 @@ class AdoptionTests(unittest.TestCase):
                 self.assertIs(read()["rules"]["verification"], False)
                 remote[base + "/rulesets/1"]["bypass_actors"] = [{"actor_id": 7}]
                 self.assertEqual(read()["status"], "unverified")
+                del remote[base + "/rulesets/1"]["bypass_actors"]
+                hidden = read()
+                self.assertEqual(hidden["status"], "unverified")
+                self.assertIn(
+                    "GitHub withheld the bypass list for ruleset 1", hidden["detail"]
+                )
                 del remote[base + "/rulesets/1"]
                 self.assertEqual(read()["status"], "unverified")
 

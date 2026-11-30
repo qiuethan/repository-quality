@@ -555,6 +555,12 @@ def function_metrics_declarations(files):
 
 
 def inspect_repo(root):
+    """Find the checks already declared in a checkout.
+
+    Inspection reads project manifests, Make targets and GitHub Actions workflows. It associates each command with its working directory and any setup the project declares.
+
+    The resulting inventory shows which checks are available and which declarations need a maintainer's review. Running a check is a separate action.
+    """
     root = root.resolve()
     if not root.is_dir():
         raise ValueError(f"directory does not exist: {root}")
