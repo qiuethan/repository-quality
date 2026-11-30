@@ -48,9 +48,11 @@ An empty policy fails verification. Supply an explicit policy with `--config pat
 
 `--add-check` accepts a JSON file containing one check and adds it to a new or existing policy. Repeat the option to install several checks. Reapplying an identical definition is safe. A different definition with the same ID stops installation so the owner can review it.
 
+In this example, `project/` is an existing repository and `access-check.json` contains the JSON shown below. Run these commands from the verifier checkout with both paths relative to that directory.
+
 ```sh
-./quality init /path/to/project --add-check /path/to/access-check.json --dry-run
-./quality init /path/to/project --add-check /path/to/access-check.json
+./quality init project --add-check access-check.json --dry-run
+./quality init project --add-check access-check.json
 ```
 
 For example, a project can require evidence that an ordinary member cannot change a protected field. The project supplies the executable and chooses how to inspect its permissions. Here it produces JUnit XML, a report format that many tools can emit.

@@ -1,6 +1,8 @@
 """Install one policy into two projects that use different permission checkers."""
 
 import json
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -8,12 +10,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PERMISSION_CHECK = {
-    "id": "protected-field-permissions",
-    "kind": "junit",
-    "argv": ["./checks/permissions", "{junit}"],
-    "required_cases": [{"classname": "permissions", "name": "ordinary-member-denied"}],
-}
 
 # The two consumers represent permissions differently. They share only the check contract.
 JSON_CHECKER = """#!/usr/bin/env python3
@@ -38,6 +34,37 @@ END { if (!found_member) print "<error/>"; print "</testcase></testsuite>" }
 
 
 class InstalledPolicy(unittest.TestCase):
+    def readme_example(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        section = readme.partition("### Install a project-owned check\n")[2].split(
+            "\n### ", 1
+        )[0]
+        blocks = re.findall(
+            r"^```(sh|json)\n(.*?)^```$", section, re.MULTILINE | re.DOTALL
+        )
+        self.assertCountEqual(
+            [kind for kind, _ in blocks],
+            ["sh", "json"],
+            "Expected the install commands and check JSON in the README example",
+        )
+        example = dict(blocks)
+        commands = [
+            shlex.split(line) for line in example["sh"].splitlines() if line.strip()
+        ]
+        return example["json"], commands
+
+    def run_documented_init(self, directory, argv):
+        self.assertEqual(argv[:2], ["./quality", "init"])
+        self.assertFalse(
+            any(Path(arg).is_absolute() or ".." in Path(arg).parts for arg in argv),
+            "Use example paths inside the disposable checkout",
+        )
+        result = subprocess.run(
+            argv, cwd=directory, capture_output=True, text=True, timeout=30, check=False
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
     def cli(self, repo, *args, code=0):
         tool = ROOT / "quality" if args[0] == "init" else repo / "quality"
         result = subprocess.run(
@@ -51,7 +78,9 @@ class InstalledPolicy(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
-    def test_same_policy_across_project_tools(self):
+    def test_readme_installs_the_same_policy_across_project_tools(self):
+        fragment_text, (preview, apply) = self.readme_example()
+        check = json.loads(fragment_text)
         for program, filename, restricted, overbroad in (
             (
                 JSON_CHECKER,
@@ -67,11 +96,10 @@ class InstalledPolicy(unittest.TestCase):
             ),
         ):
             with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:
-                repo = Path(tmp)
-                script = repo / "checks/permissions"
-                script.parent.mkdir()
-                script.write_text(program)
-                script.chmod(0o755)
+                directory = Path(tmp)
+                (directory / "quality").symlink_to(ROOT / "quality")
+                repo = directory / "project"
+                repo.mkdir()
                 native = {
                     "id": "native",
                     "kind": "command",
@@ -79,19 +107,28 @@ class InstalledPolicy(unittest.TestCase):
                 }
                 config = repo / "quality.json"
                 config.write_text(json.dumps({"version": 1, "checks": [native]}))
-                fragment = repo / "access-check.json"
-                fragment.write_text(json.dumps(PERMISSION_CHECK))
-                args = ("init", repo, "--add-check", fragment)
+                fragment = directory / "access-check.json"
+                fragment.write_text(fragment_text)
                 original = config.read_bytes()
-                preview = self.cli(repo, *args, "--dry-run")
-                self.assertEqual(config.read_bytes(), original)
-                self.assertFalse((repo / "quality").exists())
-                applied = self.cli(repo, *args)
-                self.assertEqual(preview["policy"], applied["policy"])
-                self.assertEqual(
-                    applied["policy"]["checks"], [native, PERMISSION_CHECK]
+                self.run_documented_init(directory, preview)
+                plan = json.loads(
+                    self.run_documented_init(directory, [*preview, "--json"])
                 )
-                self.assertFalse(self.cli(repo, *args)["files"])
+                self.assertEqual(plan["policy"]["checks"], [native, check])
+                self.assertEqual(config.read_bytes(), original)
+                self.assertEqual(list(repo.iterdir()), [config])
+                self.run_documented_init(directory, apply)
+                saved = config.read_bytes()
+                self.assertEqual(json.loads(saved), plan["policy"])
+                repeated = json.loads(
+                    self.run_documented_init(directory, [*apply, "--json"])
+                )
+                self.assertEqual(repeated["files"], [])
+                self.assertEqual(config.read_bytes(), saved)
+                script = repo / "checks/permissions"
+                script.parent.mkdir()
+                script.write_text(program)
+                script.chmod(0o755)
                 rules = repo / filename
                 rules.write_text(restricted)
                 self.assertEqual(self.cli(repo, "verify")["checks"][1]["tests"], 1)
@@ -104,12 +141,14 @@ class InstalledPolicy(unittest.TestCase):
                 self.assertEqual(
                     self.cli(repo, "verify", code=1)["checks"][1]["status"], "failed"
                 )
-                saved = config.read_bytes()
                 fragment.write_text(
-                    json.dumps(dict(PERMISSION_CHECK, argv=["another-tool", "{junit}"]))
+                    json.dumps(dict(check, argv=["another-tool", "{junit}"]))
                 )
                 self.assertIn(
-                    "different definition", self.cli(repo, *args, code=2)["detail"]
+                    "different definition",
+                    self.cli(repo, "init", repo, "--add-check", fragment, code=2)[
+                        "detail"
+                    ],
                 )
                 self.assertEqual(config.read_bytes(), saved)
 
@@ -117,13 +156,13 @@ class InstalledPolicy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             fragment = repo / "check.json"
+            fragment_text, _ = self.readme_example()
+            fragment.write_text(fragment_text)
             # Exit zero even when the report is unusable.
-            copy = "import pathlib,sys; pathlib.Path(sys.argv[1]).write_bytes(pathlib.Path('fixture.xml').read_bytes())"
-            fragment.write_text(
-                json.dumps(
-                    dict(PERMISSION_CHECK, argv=["{python}", "-c", copy, "{junit}"])
-                )
-            )
+            script = repo / "checks/permissions"
+            script.parent.mkdir()
+            script.write_text('#!/bin/sh\ncat fixture.xml > "$1"\n')
+            script.chmod(0o755)
             self.cli(repo, "init", repo, "--add-check", fragment)
             for case, expected in (
                 (

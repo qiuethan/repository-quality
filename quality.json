@@ -9,7 +9,7 @@
       "id": "portability-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_portability.py"],
-      "applies_to": [".quality/setup.py", ".quality/runner.py", ".quality/checks.py", "tests/test_portability.py"]
+      "applies_to": ["README.md", ".quality/setup.py", ".quality/runner.py", ".quality/checks.py", "tests/test_portability.py"]
     },
     {
       "id": "anti-pattern-tests",
@@ -33,7 +33,7 @@
       "id": "release-tests",
       "kind": "command",
       "argv": ["{python}", "tests/test_release.py"],
-      "applies_to": [".quality/thin.py", ".quality/setup.py", ".quality/runner.py", "scripts/build_release.py", "tests/test_release.py"]
+      "applies_to": [".quality/thin.py", ".quality/setup.py", ".quality/runner.py", "scripts/build_release.py", "tests/test_release.py", "tests/fixtures/v0.1.0"]
     },
     {
       "id": "installer-tests",
