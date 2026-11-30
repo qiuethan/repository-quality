@@ -9,18 +9,16 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from adoption import adoption
-from checks import inside
+from checks import inside, unique_keys
 from inspection import inspect_repo
 from integration import integration_preview, render_integration
-from pattern_catalog import RULES, preview, render_preview, unique_id
+from pattern_catalog import RULES, preview, render_preview
 from rule_packs import load_packs
 from thin import content_digest, runtime_store, validate_tag
 
 FILES = (
     "quality",
     ".quality/runner.py",
-    ".quality/authorization.py",
-    ".quality/protected-writes.cjs",
     ".quality/replay.py",
     ".quality/checks.py",
     ".quality/feedback.py",
@@ -254,36 +252,6 @@ def render_plan(report, dry_run):
     return "\n".join(lines)
 
 
-def new_column_grant_checks(requested, manifest, additions):
-    """Only install role/column pairs that the existing policy does not cover."""
-    existing = manifest["checks"]
-    used = {c["id"] for c in (*existing, *manifest.get("bootstrap", []), *additions)}
-    covered = {
-        (c["schema"], c["table"], col, role)
-        for c in existing
-        if c["kind"] == "postgres-column-grants"
-        for col in c["columns"]
-        for role in c["roles"]
-    }
-    grouped = {}
-    for schema, table, column, role in requested:
-        pair = (schema, table, column, role)
-        if pair not in covered:
-            grouped.setdefault((schema, table, column), []).append(role)
-            covered.add(pair)
-    return [
-        {
-            "id": unique_id(used, f"grants-{schema}-{table}-{column}"),
-            "kind": "postgres-column-grants",
-            "schema": schema,
-            "table": table,
-            "columns": [column],
-            "roles": roles,
-        }
-        for (schema, table, column), roles in grouped.items()
-    ]
-
-
 def install(
     origin,
     pin,
@@ -297,7 +265,7 @@ def install(
     packs=(),
     thin=False,
     release=None,
-    deny_column_write=(),
+    check_files=(),
 ):
     target = target.resolve()
     inventory = inspect_repo(target)
@@ -348,7 +316,7 @@ def install(
         # A selected parent already scans its descendants for the same rule.
         for row in matches:
             if row["id"] and (
-                row["provider"] in {"checkstyle", "typescript-program"}
+                row["provider"] == "checkstyle"
                 or not any(
                     other["rule"] == row["rule"]
                     and Path(other["cwd"]) in Path(row["cwd"]).parents
@@ -365,7 +333,24 @@ def install(
         row = by_id[name]
         if row["edit"]:
             additions.append(row["edit"]["value"])
-    additions.extend(new_column_grant_checks(deny_column_write, manifest, additions))
+    by_check_id = {c["id"]: c for c in [*manifest["checks"], *additions]}
+    for path in check_files:
+        check = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys
+        )
+        # Validate each fragment before using its ID. Validate the merged policy below as well.
+        validate(
+            json.dumps({"version": 1, "checks": [check]}), target, allow_empty=True
+        )
+        name = check["id"]
+        if name in by_check_id:
+            if by_check_id[name] != check:
+                raise ValueError(
+                    f"{path}: check {name!r} already has a different definition"
+                )
+        else:
+            additions.append(check)
+            by_check_id[name] = check
     updated = None
     if additions:
         manifest["checks"].extend(additions)

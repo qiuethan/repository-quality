@@ -9,7 +9,6 @@ import sys
 import time
 from pathlib import Path
 
-from authorization import column_grants, protected_writes
 from boundaries import imports, validate_baseline
 from changes import (
     ComparisonBaseError,
@@ -29,10 +28,15 @@ from rule_packs import validate_adapter
 from setup import install, install_runtime, runner_digest
 
 FIELDS = {
-    "protected-writes": {"cwd", "source", "fields"},
-    "postgres-column-grants": {"schema", "table", "columns", "roles"},
     "command": {"argv", "cwd", "timeout", "applies_to"},
-    "junit": {"argv", "cwd", "timeout", "minimum_tests", "applies_to"},
+    "junit": {
+        "argv",
+        "cwd",
+        "timeout",
+        "minimum_tests",
+        "required_cases",
+        "applies_to",
+    },
     "coverage": {"argv", "cwd", "timeout", "applies_to", "source_root"},
     "artifact": {"path", "sha256"},
     "anti-pattern": {"cwd", "rule", "mode", "checkstyle"},
@@ -40,8 +44,6 @@ FIELDS = {
     "imports": {"language", "root", "source", "forbid", "baseline"},
 }
 RUN = {
-    "protected-writes": protected_writes,
-    "postgres-column-grants": column_grants,
     "command": command,
     "junit": command,
     "artifact": artifact,
@@ -113,28 +115,33 @@ def validate(raw, root, allow_empty=False):
             inside(root, c.get("cwd", "."))
             if kind == "junit" and not any("{junit}" in a for a in c["argv"]):
                 raise ValueError(f"{name}: the JUnit command must write to {{junit}}")
+            if "required_cases" in c:
+                cases = c["required_cases"]
+                if (
+                    not isinstance(cases, list)
+                    or not cases
+                    or any(
+                        not isinstance(case, dict)
+                        or case.keys() != {"classname", "name"}
+                        or not isinstance(case["classname"], str)
+                        or not isinstance(case["name"], str)
+                        or not case["name"].strip()
+                        for case in cases
+                    )
+                ):
+                    raise ValueError(
+                        f"{name}: required_cases needs classname/name pairs"
+                    )
+                if len({(case["classname"], case["name"]) for case in cases}) != len(
+                    cases
+                ):
+                    raise ValueError(f"{name}: duplicate required case")
             if kind == "coverage":
                 inside(root, c.get("source_root", "."))
                 if not any("{coverage}" in a for a in c["argv"]):
                     raise ValueError(
                         f"{name}: coverage command must write to {{coverage}}"
                     )
-        elif kind == "protected-writes":
-            cwd = inside(root, c.get("cwd", "."))
-            inside(cwd, c.get("source", "."))
-            if not strings(c.get("fields")):
-                raise ValueError(f"{name}: specify protected field names")
-        elif kind == "postgres-column-grants":
-            for key in ("schema", "table"):
-                if not isinstance(c.get(key), str) or not c[key] or "\x00" in c[key]:
-                    raise ValueError(f"{name}: specify a {key} name")
-            for key in ("columns", "roles"):
-                if (
-                    not strings(c.get(key))
-                    or len(set(c[key])) != len(c[key])
-                    or any("\x00" in v for v in c[key])
-                ):
-                    raise ValueError(f"{name}: specify distinct {key}")
         elif kind == "regression":
             relative_path(c.get("case"))
             inside(root, c["case"])
@@ -431,15 +438,15 @@ def main(distribution):
         help="install a thin launcher that fetches its pinned private release on first use",
     )
     init.add_argument("--config", type=Path, help="use an explicit quality.json")
-    init.add_argument("--dry-run", action="store_true")
     init.add_argument(
-        "--deny-column-write",
-        nargs=4,
+        "--add-check",
         action="append",
+        type=Path,
         default=[],
-        metavar=("SCHEMA", "TABLE", "COLUMN", "ROLE"),
-        help="require PostgreSQL catalog evidence that this role lacks INSERT and UPDATE on this column (repeatable)",
+        metavar="PATH",
+        help="install one check from a JSON file alongside existing policy (repeatable)",
     )
+    init.add_argument("--dry-run", action="store_true")
     init.add_argument(
         "--enable-intent",
         action="append",
@@ -529,7 +536,7 @@ def main(distribution):
                 args.rule_pack,
                 thin=args.thin or bool(args.pin),
                 release=args.release,
-                deny_column_write=args.deny_column_write,
+                check_files=args.add_check,
             )
             return 0
         return verify(
