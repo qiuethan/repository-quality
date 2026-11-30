@@ -269,6 +269,10 @@ Verification fails on a new import or a stale entry. When repairing an import, r
 
 ### Interpret the result
 
+When a JUnit test fails, the terminal, JSON report and PR job summary show the case name and the reason supplied by the test tool. For example, `gallery.count (failure): expected 1 card, observed 0`. The summary puts failed checks before the file list and identifies the tested commit. It retains check failures even when Git cannot resolve the requested comparison base.
+
+The verifier includes up to five cases per check and 512 characters of the message per case. It reads the failure, error or skip message, using the element text when the message is absent. Use assertion values suitable for the PR audience. A tool that exits with an error can still supply a report. Its exit code remains a failure even if the report says every test passed.
+
 `verify --json` includes a status and duration for each check, bounded command output, and executed test counts for passing JUnit checks. Completed import scans list the language, source scope, and exact files inspected relative to the import root. The report includes Git HEAD and whether the worktree was dirty when verification started. Exit 0 means every required check passed. Exit 1 means at least one failed or could not run. Exit 2 indicates a configuration or usage error.
 
 Bootstrap and verification reports record the policy schema version, the SHA-256 of the policy bytes used and a SHA-256 fingerprint of the installed runner files in `provenance`. Command checks include their configured working directory and argument list with placeholders intact. A PR job summary includes HEAD, the dirty flag and both fingerprints. PR evidence includes the resolved merge base when available. A clean Git revision and these fingerprints identify the source, policy and runner behind a report. A dirty checkout also includes local inputs. If a bootstrap step fails, `not_run` names each later step and the step that blocked it.

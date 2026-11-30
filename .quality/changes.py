@@ -355,9 +355,18 @@ def finding_line(finding):
     return f"{finding['path']}:{finding['line']} {finding['rule']} — {finding['message']} Example: {finding['accepted']}"
 
 
+def check_diagnostics(results):
+    return [
+        f"  {result['id']} {result['status']}: {result['detail']!r}"
+        for result in results
+        if result["status"] not in {"passed", "warning"}
+    ]
+
+
 def render(changes, results):
     statuses = {r["id"]: r["status"] for r in results}
     lines = [f"Changes since {changes['base'][:12]}"]
+    lines.extend(check_diagnostics(results))
     for result in results:
         if result["kind"] in {"anti-pattern", "comment-review"}:
             count = result.get("files_selected")
@@ -379,7 +388,7 @@ def render(changes, results):
             f"  {file['status']} {path!r} — {checks or 'no mapped check'}{coverage}"
         )
     for result in results:
-        if result["status"] != "passed":
+        if result["status"] == "warning":
             lines.append(f"  {result['id']} {result['status']}: {result['detail']!r}")
         lines.extend("  " + finding_line(f) for f in result.get("findings", []))
         for path, evidence in result.get("coverage", {}).items():

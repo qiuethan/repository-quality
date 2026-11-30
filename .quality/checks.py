@@ -86,7 +86,29 @@ def execute(argv, cwd, timeout, *, env=None, markers=()):
         return result
 
 
-def junit_report(path, minimum, required_cases=()):
+def junit_problem(case):
+    issue = next(
+        (child for child in case if child.tag in {"error", "failure", "skipped"}), None
+    )
+    status = case.get("status", "").lower()
+    if issue is None and status not in {"notrun", "disabled", "skipped"}:
+        return None
+    name = case.get("name") or "(unnamed)"
+    if case.get("classname"):
+        name = f"{case.get('classname')}.{name}"
+    label = f"{name[:240]} ({issue.tag if issue is not None else status})"
+    if issue is not None:
+        message = " ".join((issue.get("message") or issue.text or "").split())
+        if message:
+            return (
+                label + ": " + (message[:511] + "…" if len(message) > 512 else message)
+            )
+    return label
+
+
+def junit_report(path, check):
+    if not path.is_file():
+        raise ValueError("missing or invalid JUnit report: no report file")
     try:
         tree = ET.parse(path).getroot()
     except (OSError, ET.ParseError) as e:
@@ -104,12 +126,13 @@ def junit_report(path, minimum, required_cases=()):
         suites.extend(suite.findall("testsuites"))
     if suite_case_count != len(cases):
         raise ValueError("JUnit testcase outside the suite hierarchy")
-    problems = [
-        c.get("name", "(unnamed)")
-        for c in cases
-        if any(c.find(tag) is not None for tag in ("error", "failure", "skipped"))
-        or c.get("status", "").lower() in {"notrun", "disabled", "skipped"}
-    ]
+    problems = []
+    for case in cases:
+        problem = junit_problem(case)
+        if problem:
+            problems.append(problem)
+            if len(problems) == 5:
+                break
     totals = ("errors", "failures", "skipped", "disabled")
     reported_problem = any(
         int(s.get(key, "0")) != 0
@@ -120,7 +143,7 @@ def junit_report(path, minimum, required_cases=()):
     if problems or reported_problem:
         raise ValueError(
             "JUnit reports failed or skipped tests"
-            + (": " + ", ".join(problems[:5]) if problems else "")
+            + (": " + "; ".join(problems) if problems else "")
         )
     for suite in tree.iter():
         if (
@@ -129,12 +152,13 @@ def junit_report(path, minimum, required_cases=()):
             and int(suite.attrib["tests"]) != sum(1 for _ in suite.iter("testcase"))
         ):
             raise ValueError("JUnit case count disagrees with the reported total")
+    minimum = check.get("minimum_tests", 1)
     if len(cases) < minimum:
         raise ValueError(
             f"JUnit recorded {len(cases)} tests, expected at least {minimum}"
         )
     executed = {(case.get("classname", ""), case.get("name")) for case in cases}
-    for case in required_cases:
+    for case in check.get("required_cases", ()):
         if (case["classname"], case["name"]) not in executed:
             raise ValueError(
                 f"missing required test case {case['classname']!r} / {case['name']!r}"
@@ -192,14 +216,15 @@ def command(check, root, changed=None):
         result = execute(argv, cwd, check.get("timeout", 300))
         if result["status"] == "passed" and check["kind"] == "junit":
             try:
-                result["tests"] = junit_report(
-                    report,
-                    check.get("minimum_tests", 1),
-                    check.get("required_cases", ()),
-                )
+                result["tests"] = junit_report(report, check)
                 result["detail"] = f"{result['tests']} test case(s) passed"
             except ValueError as e:
                 result.update(status="failed", detail=str(e))
+        elif result["status"] == "failed" and check["kind"] == "junit":
+            try:
+                junit_report(report, check)
+            except ValueError as e:
+                result["detail"] += f"; {e}"
         if result["status"] == "passed" and check["kind"] == "coverage":
             try:
                 source = inside(root, check.get("source_root", "."))

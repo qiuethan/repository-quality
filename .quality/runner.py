@@ -14,6 +14,7 @@ from changes import (
     ComparisonBaseError,
     applies,
     associate,
+    check_diagnostics,
     compare,
     finding_line,
     render,
@@ -360,6 +361,7 @@ def verify(
                 changes={"status": "unavailable", "requested_base": base},
             )
             summary = f"{comparison_error}\nRan the full policy. Change and changed-line coverage evidence is unavailable."
+            summary = "\n".join([summary, *check_diagnostics(report["checks"])])
         else:
             associate(changes, selected, report["checks"])
             report["changes"] = changes
