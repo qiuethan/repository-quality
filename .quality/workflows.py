@@ -83,6 +83,73 @@ class WorkflowLoader(yaml.BaseLoader):
         return result
 
 
+def parse_step(step, index, job_name, path, defaults):
+    if not isinstance(step, dict) or not all(
+        isinstance(step.get(k, ""), str) for k in ("name", "uses", "shell", "run")
+    ):
+        raise TypeError(f"invalid step {index} of job {job_name} in {path}")
+    cwd = PurePosixPath(
+        step.get("working-directory", defaults.get("working-directory", "."))
+    ).as_posix()
+    entry = {"index": index, "name": step.get("name", ""), "cwd": cwd}
+    if "if" in step:
+        entry["conditional"] = True
+    if step.get("continue-on-error", "false") != "false":
+        entry["allows_failure"] = True
+    if step.get("env"):
+        entry["env_keys"] = sorted(mapping(step["env"]))
+    if "uses" in step:
+        entry["action"] = step["uses"]
+        settings = mapping(step.get("with"))
+        if step["uses"].startswith("actions/checkout@"):
+            entry["default_checkout"] = (
+                "if" not in step
+                and not entry.get("allows_failure")
+                and set(settings) <= {"fetch-depth", "persist-credentials"}
+            )
+        entry["runtime"] = {
+            k: settings[k]
+            for k in (
+                "node-version-file",
+                "node-version",
+                "python-version-file",
+                "python-version",
+            )
+            if isinstance(settings.get(k), str)
+        }
+    elif isinstance(step.get("run"), str):
+        shell = step.get("shell", defaults.get("shell"))
+        entry["plain_run"] = shell in {None, "bash", "sh"} and set(step) <= {
+            "name",
+            "run",
+            "working-directory",
+            "shell",
+        }
+        if re.search(r"\./quality[ \t]+verify\b", step["run"]):
+            entry["verifier"] = (
+                "direct"
+                if step["run"].strip()
+                in {"./quality verify", "./quality verify --json"}
+                and cwd == "."
+                and entry["plain_run"]
+                else "review"
+            )
+        commands = (
+            literal_commands(step["run"]) if shell in {None, "bash", "sh"} else []
+        )
+        entry["commands"] = [shlex.join(cmd) for cmd in commands]
+        if not commands:
+            entry["review"] = "Shell step requires source review"
+            # A literal entry point before a shell operator is only a review lead.
+            wrapped = re.fullmatch(
+                r"\s*((?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?|make\s+)[\w:-]+)\s*(?:\|\|?|\&\&|;).+",
+                step["run"].strip(),
+            )
+            if wrapped:
+                entry["wrapped_command"] = wrapped[1].split()
+    return entry
+
+
 def parse_workflow(path, raw):
     try:
         doc = yaml.load(raw, Loader=WorkflowLoader)
@@ -112,73 +179,7 @@ def parse_workflow(path, raw):
         if not isinstance(declared_steps, list):
             raise TypeError(f"invalid steps in {path}, job {name}")
         for index, step in enumerate(declared_steps, 1):
-            if not isinstance(step, dict) or not all(
-                isinstance(step.get(k, ""), str)
-                for k in ("name", "uses", "shell", "run")
-            ):
-                raise TypeError(f"invalid step {index} of job {name} in {path}")
-            cwd = PurePosixPath(
-                step.get("working-directory", defaults.get("working-directory", "."))
-            ).as_posix()
-            entry = {"index": index, "name": step.get("name", ""), "cwd": cwd}
-            if "if" in step:
-                entry["conditional"] = True
-            if step.get("continue-on-error", "false") != "false":
-                entry["allows_failure"] = True
-            if step.get("env"):
-                entry["env_keys"] = sorted(mapping(step["env"]))
-            if "uses" in step:
-                entry["action"] = step["uses"]
-                settings = mapping(step.get("with"))
-                if step["uses"].startswith("actions/checkout@"):
-                    entry["default_checkout"] = (
-                        "if" not in step
-                        and not entry.get("allows_failure")
-                        and set(settings) <= {"fetch-depth", "persist-credentials"}
-                    )
-                entry["runtime"] = {
-                    k: settings[k]
-                    for k in (
-                        "node-version-file",
-                        "node-version",
-                        "python-version-file",
-                        "python-version",
-                    )
-                    if isinstance(settings.get(k), str)
-                }
-            elif isinstance(step.get("run"), str):
-                shell = step.get("shell", defaults.get("shell"))
-                entry["plain_run"] = shell in {None, "bash", "sh"} and set(step) <= {
-                    "name",
-                    "run",
-                    "working-directory",
-                    "shell",
-                }
-                if re.search(r"\./quality[ \t]+verify\b", step["run"]):
-                    entry["verifier"] = (
-                        "direct"
-                        if step["run"].strip()
-                        in {"./quality verify", "./quality verify --json"}
-                        and cwd == "."
-                        and entry["plain_run"]
-                        else "review"
-                    )
-                commands = (
-                    literal_commands(step["run"])
-                    if shell in {None, "bash", "sh"}
-                    else []
-                )
-                entry["commands"] = [shlex.join(cmd) for cmd in commands]
-                if not commands:
-                    entry["review"] = "Shell step requires source review"
-                    # A literal entry point before a shell operator is only a review lead.
-                    wrapped = re.fullmatch(
-                        r"\s*((?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?|make\s+)[\w:-]+)\s*(?:\|\|?|\&\&|;).+",
-                        step["run"].strip(),
-                    )
-                    if wrapped:
-                        entry["wrapped_command"] = wrapped[1].split()
-            steps.append(entry)
+            steps.append(parse_step(step, index, name, path, defaults))
         jobs.append(
             {
                 "id": name,

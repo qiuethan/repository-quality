@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 import hashlib
 import html
@@ -9,12 +11,12 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from boundaries import imports, validate_baseline
 from changes import (
     ComparisonBaseError,
-    applies,
     associate,
     check_diagnostics,
     compare,
@@ -23,6 +25,7 @@ from changes import (
     tracked_state,
 )
 from checks import (
+    applies,
     artifact,
     command,
     inside,
@@ -359,17 +362,35 @@ def independent_run(root):
         del os.environ[key]
 
 
-def run_check(
-    root,
-    check,
-    phase,
-    policy_checks,
-    changes,
-    ranges,
-    lint_ranges,
-    renames,
-    comparison_error,
-):
+@dataclass
+class ChangeComparison:
+    changes: dict | None = None
+    coverage_ranges: dict = field(default_factory=dict)
+    lint_ranges: dict = field(default_factory=dict)
+    renames: dict = field(default_factory=dict)
+    error: str | None = None
+
+
+def read_comparison(root, base, policy, selected):
+    comparison = ChangeComparison()
+    needs_diff = any(c["kind"] in {"anti-pattern", "comment-review"} for c in selected)
+    if base is None and not needs_diff:
+        return comparison
+    try:
+        comparison.changes, comparison.coverage_ranges = compare(
+            root,
+            base if base is not None else "HEAD",
+            policy,
+            pr_report=base is not None,
+        )
+        if needs_diff and any(f["status"] == "D" for f in comparison.changes["files"]):
+            comparison.renames = renamed_paths(root, comparison.changes["base"])
+    except ComparisonBaseError as exc:
+        comparison.error = str(exc)
+    return comparison
+
+
+def run_check(root, check, phase, policy_checks, comparison):
     start = time.monotonic()
     try:
         if check["kind"] == "review-required":
@@ -378,12 +399,23 @@ def run_check(
             result = suite_registration(check, root, policy_checks)
         elif check["kind"] == "anti-pattern":
             result = evaluate(
-                root, check, changes, lint_ranges, renames, comparison_error
+                root,
+                check,
+                comparison.changes,
+                comparison.lint_ranges,
+                comparison.renames,
+                comparison.error,
             )
         elif check["kind"] == "comment-review":
-            result = review_comments(root, check, changes, renames, comparison_error)
+            result = review_comments(
+                root, check, comparison.changes, comparison.renames, comparison.error
+            )
         elif check["kind"] == "coverage":
-            scoped = {p: lines for p, lines in ranges.items() if applies(check, p)}
+            scoped = {
+                p: lines
+                for p, lines in comparison.coverage_ranges.items()
+                if applies(check, p)
+            }
             result = command(check, root, scoped)
         else:
             result = RUN[check["kind"]](check, root)
@@ -531,36 +563,11 @@ def verify(
         "checks": [],
     }
     before = tracked_state(root) if check_writes else None
-    changes, ranges = None, {}
-    comparison_error = None
-    needs_diff = any(c["kind"] in {"anti-pattern", "comment-review"} for c in selected)
-    renames, lint_ranges = {}, {}
-    if base is not None or needs_diff:
-        try:
-            changes, ranges = compare(
-                root,
-                base if base is not None else "HEAD",
-                policy,
-                pr_report=base is not None,
-            )
-            if needs_diff and any(f["status"] == "D" for f in changes["files"]):
-                renames = renamed_paths(root, changes["base"])
-        except ComparisonBaseError as exc:
-            comparison_error = str(exc)
+    comparison = read_comparison(root, base, policy, selected)
     for check in selected:
         if not json_output:
             print(f"Running {check['id']} …", flush=True)
-        result = run_check(
-            root,
-            check,
-            phase,
-            policy["checks"],
-            changes,
-            ranges,
-            lint_ranges,
-            renames,
-            comparison_error,
-        )
+        result = run_check(root, check, phase, policy["checks"], comparison)
         report["checks"].append(result)
         if not json_output:
             print_check_result(result, show_findings=base is None or phase == "check")
@@ -585,21 +592,25 @@ def verify(
             if not json_output:
                 print(write_finding)
     if base is not None:
-        if comparison_error:
+        changes = comparison.changes
+        if comparison.error:
             report.update(
                 status="error",
-                detail=comparison_error,
+                detail=comparison.error,
                 changes={"status": "unavailable", "requested_base": base},
             )
             scope = "the full policy" if phase == "verify" else f"check {check_id}"
-            summary = f"{comparison_error}\nRan {scope}. Change and changed-line coverage evidence is unavailable."
+            summary = f"{comparison.error}\nRan {scope}. Change and changed-line coverage evidence is unavailable."
             summary = "\n".join([summary, *check_diagnostics(report["checks"])])
         elif phase == "check":
             report["comparison_base"] = changes["base"]
             summary = f"Compared with {changes['base'][:12]}."
         else:
             associate(
-                changes, selected, report["checks"], policy.get("non_source_paths", [])
+                changes,
+                selected,
+                report["checks"],
+                policy.get("non_source_paths", []),
             )
             report["changes"] = changes
             if changes["unmapped"]:
@@ -612,7 +623,7 @@ def verify(
         if summary_path:
             write_summary(summary_path, report, summary)
     print_result(report, len(selected), json_output)
-    if comparison_error and base is not None:
+    if comparison.error and base is not None:
         return 2
     return 0 if report["status"] == "passed" else 1
 

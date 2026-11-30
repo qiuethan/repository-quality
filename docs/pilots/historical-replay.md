@@ -57,4 +57,6 @@ python3 benchmarks/replay_history.py misty
 python3 benchmarks/replay_history.py website
 ```
 
+The current website installer proposes a blocking `client.review-test` entry for the pinned Jest script. The historical benchmark stops and names that difference because its recorded comparison requires the original three native commands. The focused website recipe above remains a separate experiment with its own pinned assertion.
+
 Supply `--source /path/to/clone` to read the two revisions from an existing Git clone. A matching nonzero exit and the case-specific assertion are required to credit a detection. The focused success control also requires evidence that the selected cases actually ran. An unexpected result makes the benchmark exit nonzero. The regular toolkit suite exercises the scoring logic offline. [Replay driver and pinned inputs](../../benchmarks/replay_history.py)

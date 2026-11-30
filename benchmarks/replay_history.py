@@ -122,6 +122,87 @@ def measure(
     return passed
 
 
+def measure_state(case, root, env, state, preview):
+    outcomes = []
+    if state == "benign":
+        path, prefix = case["control"]
+        with (root / path).open("ab") as f:
+            f.write(
+                f"\n{prefix} Historical replay control: a comment-only edit.\n".encode()
+            )
+    markers = case["failure"] if state == "faulty" else []
+    outcomes.append(
+        measure(
+            root / case["cwd"],
+            case["focus"],
+            env,
+            state,
+            "focused native",
+            failure=markers,
+            success=case["fixed_pass"],
+        )
+    )
+    for index, (cwd, argv) in enumerate(case["native"]):
+        outcomes.append(
+            measure(
+                root / cwd,
+                argv,
+                env,
+                state,
+                "native suite",
+                failure=markers if index == len(case["native"]) - 1 else [],
+            )
+        )
+    outcomes.append(
+        measure(
+            root,
+            ["./quality", "verify", "--json"],
+            env,
+            state,
+            "installed policy",
+            failure=markers,
+            installed=True,
+        )
+    )
+    if "edit" in preview:
+        step = preview["edit"]["step"]
+        outcomes.append(
+            measure(
+                root / step["working-directory"],
+                [
+                    step["shell"],
+                    "--noprofile",
+                    "--norc",
+                    "-eo",
+                    "pipefail",
+                    "-c",
+                    step["run"],
+                ],
+                env,
+                state,
+                "proposed CI step",
+                failure=markers,
+                success=f"{len(case['native'])}/{len(case['native'])} required checks passed.",
+            )
+        )
+    return outcomes
+
+
+def check_native_comparison(checks, expected):
+    commands = []
+    for check in checks:
+        if check["kind"] != "command":
+            raise ValueError(
+                f"Generated check {check['id']} ({check['kind']}) differs from the pinned native comparison. "
+                "Review the proposed policy before comparing results."
+            )
+        commands.append((check.get("cwd", "."), check["argv"]))
+    if commands != expected:
+        raise ValueError(
+            f"Generated commands {commands} differ from pinned commands {expected}"
+        )
+
+
 def replay(name, scratch, source=None):
     case = CASES[name]
     env = {
@@ -199,11 +280,7 @@ def replay(name, scratch, source=None):
                 [sys.executable, TOOL, "init", root, "--json"], env=env
             )
         )
-        commands = [(c.get("cwd", "."), c["argv"]) for c in plan["policy"]["checks"]]
-        if commands != case["native"]:
-            raise ValueError(
-                f"generated policy differs from the pinned native comparison: {commands}"
-            )
+        check_native_comparison(plan["policy"]["checks"], case["native"])
         preview = plan["ci"]["integration"]
         if name == "website" and (
             preview["status"] != "proposed" or preview["edit"]["job"] != "build"
@@ -239,67 +316,7 @@ def replay(name, scratch, source=None):
             )
             (root / test_path).write_bytes(fixture)
         for state in ["faulty"] if revision == "parent" else ["fixed", "benign"]:
-            if state == "benign":
-                path, prefix = case["control"]
-                with (root / path).open("ab") as f:
-                    f.write(
-                        f"\n{prefix} Historical replay control: a comment-only edit.\n".encode()
-                    )
-            markers = case["failure"] if state == "faulty" else []
-            outcomes.append(
-                measure(
-                    root / case["cwd"],
-                    case["focus"],
-                    env,
-                    state,
-                    "focused native",
-                    failure=markers,
-                    success=case["fixed_pass"],
-                )
-            )
-            for index, (cwd, argv) in enumerate(case["native"]):
-                outcomes.append(
-                    measure(
-                        root / cwd,
-                        argv,
-                        env,
-                        state,
-                        "native suite",
-                        failure=markers if index == len(case["native"]) - 1 else [],
-                    )
-                )
-            outcomes.append(
-                measure(
-                    root,
-                    ["./quality", "verify", "--json"],
-                    env,
-                    state,
-                    "installed policy",
-                    failure=markers,
-                    installed=True,
-                )
-            )
-            if "edit" in preview:
-                step = preview["edit"]["step"]
-                outcomes.append(
-                    measure(
-                        root / step["working-directory"],
-                        [
-                            step["shell"],
-                            "--noprofile",
-                            "--norc",
-                            "-eo",
-                            "pipefail",
-                            "-c",
-                            step["run"],
-                        ],
-                        env,
-                        state,
-                        "proposed CI step",
-                        failure=markers,
-                        success=f"{len(commands)}/{len(commands)} required checks passed.",
-                    )
-                )
+            outcomes.extend(measure_state(case, root, env, state, preview))
     return all(outcomes)
 
 
@@ -311,5 +328,8 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="quality-history-") as directory:
-        success = replay(args.pilot, Path(directory).resolve(), args.source)
+        try:
+            success = replay(args.pilot, Path(directory).resolve(), args.source)
+        except ValueError as exc:
+            sys.exit(str(exc))
     sys.exit(0 if success else 1)

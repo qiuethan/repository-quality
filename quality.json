@@ -93,11 +93,7 @@
       "id": "function-maintainability",
       "kind": "metrics",
       "argv": ["{python}", "-B", "scripts/measure_functions.py", "{metrics}"],
-      "limits": {"lines": 120, "parameters": 8},
-      "baseline": {
-        ".quality/runner.py::run_check": {"parameters": 9},
-        ".quality/workflows.py::parse_workflow": {"lines": 122}
-      }
+      "limits": {"lines": 120, "parameters": 8}
     },
     {
       "id": "adapter-function-maintainability",

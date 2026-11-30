@@ -10,6 +10,7 @@ import tempfile
 from collections import Counter
 from pathlib import PurePosixPath
 
+from checks import applies
 from rule_packs import adapter_applies
 from setup import FILES
 
@@ -105,11 +106,6 @@ def tracked_state(root):
                 digest.update(block)
         state[label] = digest.hexdigest()
     return state
-
-
-def applies(check, path):
-    file = PurePosixPath(path)
-    return any(file.is_relative_to(scope) for scope in check.get("applies_to", ()))
 
 
 def changed_ranges(root, base, file, previous_path=None):
@@ -268,6 +264,13 @@ def review_changes(root, base, files, policy):
     return review
 
 
+def extensionless_script(path):
+    if path.suffix or path.is_symlink() or not path.is_file() or path.resolve() != path:
+        return False
+    with path.open("rb") as stream:
+        return stream.read(2) == b"#!"
+
+
 def compare(root, requested, policy, *, pr_report=True):
     try:
         oid = git(
@@ -299,6 +302,10 @@ def compare(root, requested, policy, *, pr_report=True):
         if path:
             paths.setdefault(os.fsdecode(path), "A")
     files = [{"path": p, "status": s, "checks": []} for p, s in sorted(paths.items())]
+    if pr_report:
+        for file in files:
+            if file["status"] != "D" and extensionless_script(root / file["path"]):
+                file["extensionless_script"] = True
     coverage = [c for c in policy["checks"] if pr_report and c["kind"] == "coverage"]
     ranges = {
         f["path"]: changed_ranges(root, base, f)
@@ -352,7 +359,7 @@ def associate(changes, checks, results, non_source_paths=()):
         file_path = PurePosixPath(path)
         suffix = file_path.suffix.lower()
         is_source = (
-            bool(suffix)
+            (bool(suffix) or file.get("extensionless_script", False))
             and suffix not in REVIEW_EXTENSIONS
             and not any(file_path.is_relative_to(p) for p in non_source_paths)
         )

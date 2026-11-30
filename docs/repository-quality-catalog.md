@@ -2,6 +2,11 @@
 
 **Implementation decision.** Repository Quality is now a standalone verifier with its own architecture checks. The Archctl investment discussion below records the earlier alternatives. See the [current implementation and pilot policies](../README.md).
 
+## Reviewing AI-assisted changes
+
+- Keep concrete code-quality rules independent of authorship. In a two-phase study of 151 participants, Borg and colleagues found no significant difference in the next developer’s completion time or code quality on the maintenance task. This was a bounded experiment with AI assistants. Apply the same function limits to all contributions and leave decisions about abstractions to a reviewer. [Borg et al., *Empirical Software Engineering*](https://doi.org/10.1007/s10664-026-10889-1) · [Google’s code review guidance](https://google.github.io/eng-practices/review/reviewer/looking-for.html)
+- Give behavioral gates a known failure and a passing control. EvalPlus expanded the HumanEval test inputs and exposed generated programs that passed the original benchmark. Anthropic recommends deterministic outcome checks when practical and human review to calibrate them. Here, two different coverage producers must pass with a hit in the declared source and fail when only unrelated code ran. For project logic, the owner can use `quality replay` with a historical defect and its correction to show that an assertion distinguishes them. [Liu et al., NeurIPS](https://arxiv.org/abs/2305.01210) · [Anthropic’s evaluation guidance](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)
+
 ## Current pilot plan for existing repositories
 
 Build one installer in Repository Quality. Use pinned, disposable checkouts of Misty and the UTMIST website to evaluate its output. All product changes and test fixtures belong in the installer project.

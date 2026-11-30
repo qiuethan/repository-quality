@@ -40,8 +40,14 @@ class Functions(ast.NodeVisitor):
 
 if __name__ == "__main__":
     report = {}
-    for directory in (".quality", "scripts"):
-        for file in sorted(Path(directory).rglob("*.py")):
+    patterns = (
+        ".quality/**/*.py",
+        "scripts/**/*.py",
+        "tests/test_*.py",
+        "benchmarks/**/*.py",
+    )
+    for pattern in patterns:
+        for file in sorted(Path(".").glob(pattern)):
             Functions(file.as_posix(), report).visit(
                 ast.parse(file.read_bytes(), filename=str(file))
             )

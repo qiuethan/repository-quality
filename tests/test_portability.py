@@ -230,20 +230,28 @@ class InstalledPolicy(unittest.TestCase):
                 ROOT / "scripts/measure_functions.py",
                 repo / "scripts/measure_functions.py",
             )
-            src = repo / "scripts/example.py"
             policy = {"version": 1, "checks": [dict(check, baseline={})]}
             (repo / "quality.json").write_text(json.dumps(policy))
 
-            src.write_text("def price(a,b,c,d,e,f,g,h,i):\n" + "    pass\n" * 120)
-            issues = self.project_check(repo, 1)["violations"]
-            self.assertTrue(
-                any("price" in issue and "lines 121" in issue for issue in issues)
-            )
-            self.assertTrue(
-                any("price" in issue and "parameters 9" in issue for issue in issues)
-            )
-            src.write_text("def price(items):\n    return sum(items)\n")
-            self.assertEqual(self.project_check(repo, 0)["violations"], [])
+            for filename in (
+                "scripts/example.py",
+                "tests/test_example.py",
+                "benchmarks/replay.py",
+            ):
+                src = repo / filename
+                src.parent.mkdir(exist_ok=True)
+                src.write_text("def price(a,b,c,d,e,f,g,h,i):\n" + "    pass\n" * 120)
+                issues = self.project_check(repo, 1)["violations"]
+                self.assertTrue(
+                    any("price" in issue and "lines 121" in issue for issue in issues)
+                )
+                self.assertTrue(
+                    any(
+                        "price" in issue and "parameters 9" in issue for issue in issues
+                    )
+                )
+                src.write_text("def price(items):\n    return sum(items)\n")
+                self.assertEqual(self.project_check(repo, 0)["violations"], [])
 
     def test_readme_installs_the_same_policy_across_project_tools(self):
         fragment_text, (preview, apply) = self.readme_example()

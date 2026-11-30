@@ -197,6 +197,54 @@ class QualityCLI(unittest.TestCase):
             [{"cwd": ".", "argv": expected}],
         )
 
+    def test_coverage_requires_executed_lines_within_its_declared_scope(self):
+        for directory in ("src", "src-other"):
+            source = self.repo / directory
+            source.mkdir()
+            (source / "cart").write_text("return total\n")
+        report_file = self.repo / "readings.xml"
+        for producer in (
+            ["sh", "-c", 'cat readings.xml > "$1"', "_", "{coverage}"],
+            [
+                "{python}",
+                "-c",
+                "import shutil,sys; shutil.copyfile('readings.xml', sys.argv[1])",
+                "{coverage}",
+            ],
+        ):
+            self.policy(
+                [
+                    {
+                        "id": "cart",
+                        "kind": "coverage",
+                        "argv": producer,
+                        "applies_to": ["src"],
+                    }
+                ]
+            )
+            for path, hits, expected in (
+                ("src/cart", 0, 1),
+                ("src-other/cart", 1, 1),
+                ("src/deleted", 1, 1),
+                ("src/cart", 1, 0),
+            ):
+                with self.subTest(producer=producer[0], path=path, hits=hits):
+                    report_file.write_text(
+                        f'<coverage><packages><package><classes><class filename="{path}">'
+                        f'<lines><line number="1" hits="{hits}"/></lines></class></classes></package></packages></coverage>'
+                    )
+                    result = self.run_report(expected)["checks"][0]
+                    self.assertEqual(
+                        result["status"], "failed" if expected else "passed"
+                    )
+                    self.assertEqual(
+                        result.get("executed_lines_in_scope"), 0 if expected else 1
+                    )
+                    if expected:
+                        self.assertIn("no executed lines", result["detail"].lower())
+            report_file.unlink()
+            self.assertEqual(self.run_report(1)["checks"][0]["status"], "failed")
+
     def test_fresh_junit_evidence(self):
         values = [
             (None, 1),

@@ -10,7 +10,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 def unique_keys(pairs):
@@ -196,7 +196,12 @@ def junit_report(path, check, cwd):
     return len(cases)
 
 
-def coverage_report(report, source_root, root, changes):
+def applies(check, path):
+    file = PurePosixPath(path)
+    return any(file.is_relative_to(scope) for scope in check.get("applies_to", ()))
+
+
+def coverage_report(report, source_root, root, changes, check):
     tree = ET.parse(report).getroot()
     classes = tree.findall(".//class")
     if tree.tag != "coverage" or not classes:
@@ -212,6 +217,15 @@ def coverage_report(report, source_root, root, changes):
                 raise ValueError(f"invalid coverage counts for {path}")
             entries[number] = max(entries.get(number, 0), hits)
     evidence, issues = {}, []
+    executed_lines = sum(
+        1
+        for path, readings in files.items()
+        if applies(check, path) and (root / path).is_file()
+        for hits in readings.values()
+        if hits > 0
+    )
+    if not executed_lines:
+        issues.append("Coverage report contains no executed lines within applies_to")
     for path, ranges in changes.items():
         if path not in files:
             issues.append(f"{path} absent from coverage report")
@@ -229,7 +243,8 @@ def coverage_report(report, source_root, root, changes):
     return {
         "status": "failed" if issues else "passed",
         "coverage": evidence,
-        "detail": "; ".join(issues) or f"Read coverage for {len(files)} file(s)",
+        "executed_lines_in_scope": executed_lines,
+        "detail": "; ".join(issues) or f"{executed_lines} executed lines in scope",
     }
 
 
@@ -271,7 +286,9 @@ def command(check, root, changed=None, *, env=None):
         if result["status"] == "passed" and check["kind"] == "coverage":
             try:
                 source = inside(root, check.get("source_root", "."))
-                result.update(coverage_report(report, source, root, changed or {}))
+                result.update(
+                    coverage_report(report, source, root, changed or {}, check)
+                )
             except (OSError, ET.ParseError, ValueError) as exc:
                 result.update(status="failed", detail=f"Coverage report: {exc}")
         return result
