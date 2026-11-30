@@ -68,6 +68,25 @@ For example, a project can require evidence that an ordinary member cannot chang
 
 Install the executable in the project before running `./quality verify`. The runner supplies a fresh report path and requires a successful command, a valid report, and the named case. A different passing test cannot satisfy that requirement. Match `classname` and `name` exactly, using an empty classname for producers that omit it. Use a separate check for source findings when deployed permissions require independent evidence. Projects whose native checker already signals failure reliably can use `kind: "command"` with its ordinary argument list.
 
+### Install an end-to-end journey
+
+Choose the user-visible outcome with the maintainer who owns it. Copy and adapt
+`examples/e2e-journey.json` with the project's commands and the name of the test
+that verifies the outcome. Install it with `./quality init /path/to/project --add-check journey.json`.
+
+For each invocation of a fixture-backed JUnit check, the verifier creates a fresh
+directory and passes its path in `QUALITY_FIXTURE_DIR` to every command. The project’s
+`prepare` command creates test data or starts its services. Its `ready` command waits
+until the application can serve the test. The journey exercises the public interface,
+reads back the final state, and writes its named JUnit case to the supplied report
+path. Each command has the check’s timeout. Use unique resources per fixture directory
+when running concurrently.
+
+The verifier attempts `cleanup` after a successful run, partial preparation, failed
+readiness, or test failure. Make cleanup safe when preparation completed only partly.
+A cleanup failure fails verification. The JSON result includes each attempted fixture
+command’s status and output. The temporary directory is removed when the run unwinds.
+
 ### Install from a private release
 
 In a project set up for a release, a contributor or agent runs one command from the project root.

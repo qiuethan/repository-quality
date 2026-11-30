@@ -19,7 +19,7 @@ from changes import (
     render,
     tracked_state,
 )
-from checks import artifact, command, inside, unique_keys
+from checks import artifact, command, inside, junit, unique_keys
 from comment_review import review_comments
 from feedback import reruns
 from pattern_catalog import RULES
@@ -33,6 +33,7 @@ FIELDS = {
     "command": {"argv", "cwd", "timeout", "applies_to"},
     "junit": {
         "argv",
+        "fixture",
         "cwd",
         "timeout",
         "minimum_tests",
@@ -47,7 +48,7 @@ FIELDS = {
 }
 RUN = {
     "command": command,
-    "junit": command,
+    "junit": junit,
     "artifact": artifact,
     "imports": imports,
     "regression": run_live,
@@ -117,6 +118,20 @@ def validate(raw, root, allow_empty=False):
             inside(root, c.get("cwd", "."))
             if kind == "junit" and not any("{junit}" in a for a in c["argv"]):
                 raise ValueError(f"{name}: the JUnit command must write to {{junit}}")
+            if "fixture" in c:
+                fixture = c["fixture"]
+                if (
+                    not isinstance(fixture, dict)
+                    or set(fixture) != {"prepare", "ready", "cleanup"}
+                    or not all(strings(argv) for argv in fixture.values())
+                ):
+                    raise ValueError(
+                        f"{name}: fixture needs prepare, ready, and cleanup argument lists"
+                    )
+                if "required_cases" not in c:
+                    raise ValueError(
+                        f"{name}: name the expected journey in required_cases"
+                    )
             if "required_cases" in c:
                 cases = c["required_cases"]
                 if (

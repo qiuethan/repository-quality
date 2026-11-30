@@ -2,7 +2,7 @@
 
 [Generated CLI report for the pinned checkout](utmist-website.inspection.txt)
 
-Inspected `UTMIST/UTMIST` on `main` at `bcf5512`. This is a source inspection for the installer pilot. From the repository root, the install preview now proposes `npm ci`, lint, typecheck, and Jest in `client/`. It keeps the guard and build together in the existing CI job and flags the CMS runtime test for review. Upstream suite execution is **unverified**. [Pinned source](https://github.com/UTMIST/UTMIST/tree/bcf5512606cc84b1022b021fa0b453d43482a36e)
+Inspected `UTMIST/UTMIST` on `main` at `bcf5512`. From the repository root, the install preview proposes `npm ci`, lint, typecheck, and Jest in `client/`. It keeps the guard and build together in the existing CI job and flags the CMS runtime test for review. The gallery trial below ran the three proposed native checks locally. The guarded production build and CMS runtime test remain unverified here. [Pinned source](https://github.com/UTMIST/UTMIST/tree/bcf5512606cc84b1022b021fa0b453d43482a36e)
 
 | Disposition | Directory and command | What the installer should tell a reviewer |
 | --- | --- | --- |
@@ -30,3 +30,40 @@ A fresh checkout at `bcf5512` received an explicit trial policy with root `clien
 | Reintroduce the re-export in `src/shared/lib/index.ts` | Fail, one new import |
 
 The seeded changes test matching and retirement. This trial ran only the installed architecture check. Historical defect replay, native ESLint comparison on those revisions, and application tests have separate evidence requirements.
+
+## Project gallery browser trial
+
+The website documents a searchable project gallery. Its Jest test filters two sample projects using a lowercase word already present in one description. We selected an additional example from the pinned website data. A visitor searching for `qudiffuse` should see the mixed-case project title `QuDiffuse`. Clearing the search should restore the same cards in the same order. [Website documentation](https://github.com/UTMIST/UTMIST/blob/bcf5512606cc84b1022b021fa0b453d43482a36e/docs/client/pages/Projects.md) · [Existing Jest test](https://github.com/UTMIST/UTMIST/blob/bcf5512606cc84b1022b021fa0b453d43482a36e/client/tests/unit/pages/projects.test.tsx)
+
+We installed one opt-in JUnit check alongside the native checks in a disposable checkout. The website adapter starts Next on a fresh loopback port with disposable service settings. It waits for HTTP 200 on `/projects`, opens the page in a fresh Chromium session, and reads the card titles inside “See All Projects”. Cleanup stops the server. Playwright, Next, the page route, and the expected title are all in the project adapter. [Check definition and scripts](../../benchmarks/website-gallery)
+
+| Input to the installed verifier | Native lint, typecheck and Jest | Browser evidence | Verifier exit |
+| --- | --- | --- | --- |
+| Original website | All passed | 40 cards → QuDiffuse alone → original 40 in order | 0 |
+| Seeded case-sensitive comparison | All passed, including all 432 Jest tests | Expected QuDiffuse, observed an empty gallery | 1 |
+| Original website, evidence producer exits zero without writing a report | All passed | Missing JUnit report | 1 |
+| Original website and producer restored | All passed | Same 40 → 1 → 40 result | 0 |
+
+All four runs passed fixture preparation, readiness, cleanup, and the tracked-write check. The install preview matched the applied plan, and repeating it proposed zero edits. An early version of the browser check issued input as soon as the HTML parsed and failed on the intact site. The measured runs waited for page load before interacting. These are local results on the pinned dev server. Production builds, database-backed actions and hosted enforcement have separate evidence requirements. Website maintainers decide whether this journey belongs in their policy.
+
+### Reproduce in a disposable checkout
+
+From the verifier repository on macOS or Linux, use the website's pinned Node 24.19.0 on `PATH`. The recorded run used Python 3.14.7, Playwright 1.65.2 and its matching Chromium headless shell.
+
+```sh
+verifier=$(pwd)
+trial=$(mktemp -d)
+git clone --quiet https://github.com/UTMIST/UTMIST.git "$trial/site"
+git -C "$trial/site" checkout --quiet bcf5512606cc84b1022b021fa0b453d43482a36e
+python3 -m venv "$trial/browser"
+"$trial/browser/bin/pip" install playwright==1.65.2
+"$trial/browser/bin/python" -m playwright install --only-shell chromium
+(cd "$trial/site/client" && npm ci)
+cp -R "$verifier/benchmarks/website-gallery" "$trial/site/quality-pilot"
+cd "$trial/site"
+"$verifier/quality" init . --add-check quality-pilot/check.json --dry-run
+"$verifier/quality" init . --add-check quality-pilot/check.json
+"$trial/browser/bin/python" quality verify --check-writes --json
+```
+
+For the seeded failure, remove `.toLowerCase()` from `project.title` and `project.description` in `client/src/features/public-site/pages/projects.tsx`. Keep both calls on `searchTerm`. Rerun the final command and check the named failing case and its actual card list. Restore that file from the pinned revision. For the missing-report control, replace the disposable `quality-pilot/journey.py` with `raise SystemExit(0)` and rerun. Copy the original journey back from the verifier and rerun to get the restored result.
