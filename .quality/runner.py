@@ -20,7 +20,7 @@ from changes import (
     render,
     tracked_state,
 )
-from checks import artifact, command, inside, junit, unique_keys
+from checks import artifact, command, inside, junit, stdout_check, unique_keys
 from comment_review import review_comments
 from feedback import reruns
 from pattern_catalog import RULES
@@ -32,6 +32,7 @@ from setup import install, install_runtime, runner_digest
 FIELDS = {
     "comment-review": {"cwd", "filenames", "prefixes", "mode"},
     "command": {"argv", "cwd", "timeout", "applies_to"},
+    "stdout": {"argv", "expected", "cwd", "timeout", "applies_to"},
     "junit": {
         "argv",
         "fixture",
@@ -49,6 +50,7 @@ FIELDS = {
 }
 RUN = {
     "command": command,
+    "stdout": stdout_check,
     "junit": junit,
     "artifact": artifact,
     "imports": imports,
@@ -113,10 +115,14 @@ def validate(raw, root, allow_empty=False):
                 inside(root, scope)
                 if ".." in Path(scope).parts or any(ch in scope for ch in "*?[]"):
                     raise ValueError(f"{name}: use literal file or directory scopes")
-        if kind in {"command", "junit", "coverage"}:
+        if kind in {"command", "junit", "coverage", "stdout"}:
             if not strings(c.get("argv")):
                 raise ValueError(f"{name}: argv requires a nonempty argument list")
             inside(root, c.get("cwd", "."))
+            if kind == "stdout":
+                if not isinstance(c.get("expected"), str) or not c["expected"]:
+                    raise ValueError(f"{name}: expected must be nonempty UTF-8 text")
+                c["expected"].encode("utf-8")
             if kind == "junit" and not any("{junit}" in a for a in c["argv"]):
                 raise ValueError(f"{name}: the JUnit command must write to {{junit}}")
             if "fixture" in c:

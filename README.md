@@ -261,6 +261,7 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 | Kind | What establishes a pass |
 | --- | --- |
 | `command` | The exact argument list starts and exits zero before its timeout. Use this for compilers, format checks, and tools with reliable exit codes. A command alone cannot detect a test runner that reports success after skipping its tests. |
+| `stdout` | The command exits zero and prints the exact nonempty UTF-8 value in `expected`, including any final newline. Stderr is kept for diagnostics. A missing value or a mismatch fails the check. |
 | `junit` | The command exits zero and writes a fresh JUnit XML file to `{junit}`. It must contain at least `minimum_tests` cases (default 1), with matching declared totals and zero skips, failures, or errors. |
 | `coverage` | The command exits zero and writes a parseable Cobertura XML file to `{coverage}`. With `--base`, every reported changed executable line in scope must have run. |
 | `artifact` | `path` names a nonempty regular file. Set `sha256` to require the exact approved bytes. A checkpoint presence check alone says nothing about model accuracy. |
@@ -269,7 +270,13 @@ The example assumes npm, Vitest, a project `tsconfig.json`, and the named source
 | `comment-review` | Git changes beneath a configured comment prefix prompt a human review. `filenames` selects basenames under the optional `cwd`. |
 | `regression` | The focused command in the named project case runs against current files, exits zero and emits every expected success marker. |
 
-`command` and `junit` accept `cwd` and a timeout in seconds (default 300). Arguments are passed directly to the executable. `{python}` selects the interpreter running the launcher. Activate the project's virtual environment before starting, or invoke `path/to/python quality verify`. Treat policy commands as project code and run untrusted pull requests with restricted credentials.
+`command`, `stdout` and `junit` accept `cwd` and a timeout in seconds (default 300). Arguments are passed directly to the executable. `{python}` selects the interpreter running the launcher. Activate the project's virtual environment before starting, or invoke `path/to/python quality verify`. Treat policy commands as project code and run untrusted pull requests with restricted credentials.
+
+Choose a stable, public observation with the project owner. For example, a project can run `./checks/read-saved-count` to read a count back from a restarted app and print it. Save the following check and install it with `./quality init /path/to/project --add-check saved-count.json`. Verification compares the complete output. A failure shows a bounded preview of the expected and observed values. Editing the expectation appears in the PR review report. [Misty trial](docs/pilots/misty.md#read-back-the-saved-event-count)
+
+```json
+{"id": "saved-count", "kind": "stdout", "argv": ["./checks/read-saved-count"], "expected": "1\n"}
+```
 
 For `imports`, `root` defaults to the repository. Python projects should set it to the import root (for example, `src` in a src layout). The scanner reads imports with the Python AST, including relative imports. TypeScript reads the `tsconfig.json` in `root` and resolves literal imports, re-exports, type imports, and literal dynamic imports and `require` calls. JS source covered by that config can also be checked. Computed imports, runtime module loading, and other languages require separate checks. Configure independent TypeScript projects individually.
 

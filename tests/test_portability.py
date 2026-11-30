@@ -291,6 +291,106 @@ server.listen(0, "127.0.0.1", () => {
                         probe.settimeout(2)
                         self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0)
 
+    def test_installed_stdout_check_requires_a_fresh_exact_observation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            observe = repo / "observe"
+            fragment = repo / "check.json"
+            check = {
+                "id": "saved-count",
+                "kind": "stdout",
+                "argv": ["./observe"],
+                "expected": "1\n",
+            }
+            fragment.write_text(json.dumps(check))
+            self.cli(repo, "init", ".", "--add-check", fragment, "--dry-run")
+            self.cli(repo, "init", ".", "--add-check", fragment)
+            for cmd in (
+                "#!/bin/sh\ncat value\nprintf '1\\n' >&2\nexit \"$(cat exit-code)\"\n",
+                "#!/usr/bin/env python3\nfrom pathlib import Path\nimport sys\nsys.stdout.buffer.write(Path('value').read_bytes())\nprint(1, file=sys.stderr)\nsys.exit(int(Path('exit-code').read_text()))\n",
+            ):
+                observe.write_text(cmd)
+                observe.chmod(0o755)
+                for data, code, status, detail in (
+                    (b"1\n", 0, 0, "matched"),
+                    (b"0\n", 0, 1, "observed '0\\n'"),
+                    (b"", 0, 1, "missing stdout"),
+                    (b"1", 0, 1, "observed '1'"),
+                    (b"x" * 20000 + b"1\n", 0, 1, "20002 bytes"),
+                    (b"1\n", 7, 1, "exit 7"),
+                ):
+                    with self.subTest(
+                        producer=cmd.splitlines()[0], data=len(data), code=code
+                    ):
+                        (repo / "value").write_bytes(data)
+                        (repo / "exit-code").write_text(str(code))
+                        result = self.cli(repo, "verify", code=status)["checks"][0]
+                        self.assertIn(detail, result["detail"])
+                        self.assertLess(len(result["detail"]), 1500)
+                        self.assertEqual(result["output"], "1")
+            fragment.write_text(json.dumps(dict(check, id="empty", expected="")))
+            self.assertIn(
+                "nonempty",
+                self.cli(repo, "init", ".", "--add-check", fragment, code=2)["detail"],
+            )
+
+            check["expected"] = "a" * 1024 + "x"
+            (repo / "quality.json").write_text(
+                json.dumps({"version": 1, "checks": [check]})
+            )
+            (repo / "exit-code").write_text("0")
+            (repo / "value").write_bytes(b"a" * 1024 + b"y")
+            self.assertIn(
+                "first difference at byte 1025",
+                self.cli(repo, "verify", code=1)["checks"][0]["detail"],
+            )
+
+    def test_misty_adapter_observes_a_new_process_through_the_installed_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            pilot = repo / "quality-pilot"
+            shutil.copytree(ROOT / "benchmarks/misty-collector", pilot)
+            (repo / "fixtures").mkdir()
+            (repo / "fixtures/recording-v1.json").write_text(
+                json.dumps(
+                    {
+                        "example_transport": {
+                            "message": json.dumps({"event_id": "sample"})
+                        }
+                    }
+                )
+            )
+            self.cli(repo, "init", ".", "--add-check", pilot / "check.json")
+            self.assertEqual(
+                self.cli(repo, "init", ".", "--add-check", pilot / "check.json")[
+                    "files"
+                ],
+                [],
+            )
+            # Stand in for the two documented CLI operations. The pilot runs the real collector separately.
+            (repo / "collect.py").write_text("""import json, os, sys
+from pathlib import Path
+db = Path(sys.argv[sys.argv.index("--db") + 1])
+if sys.argv[1] == "import":
+    lines = Path(sys.argv[sys.argv.index("--input") + 1]).read_text().splitlines()
+    assert len(lines) == 2 and lines[0] == lines[1]
+    if not Path("drop-write").exists():
+        db.write_text(str(os.getpid()))
+elif sys.argv[1] == "summary":
+    if db.exists():
+        assert db.read_text() != str(os.getpid())
+        print(json.dumps(dict(service="meeting", operation="meeting.finalize", result="success",
+                              traffic="synthetic", count=1)))
+else:
+    raise ValueError(sys.argv[1])
+""")
+            self.assertEqual(self.cli(repo, "verify")["status"], "passed")
+            (repo / "drop-write").touch()
+            self.assertIn(
+                "observed '0\\n'",
+                self.cli(repo, "verify", code=1)["checks"][0]["detail"],
+            )
+
     def test_required_case_identity_and_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)

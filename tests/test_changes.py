@@ -235,12 +235,20 @@ class ChangeReport(unittest.TestCase):
             "argv": ["{python}", "-V", "{junit}"],
             "minimum_tests": 5,
         }
-        self.policy([weights, junit])
+        state = {
+            "id": "count",
+            "kind": "stdout",
+            "argv": ["{python}", "-c", "print(0)"],
+            "expected": "1\n",
+        }
+        self.policy([weights, junit, state])
         self.commit()
         del weights["sha256"]
         del junit["minimum_tests"]
-        self.policy([weights, junit])
+        state["expected"] = "0\n"
+        self.policy([weights, junit, state])
         findings = self.report(1)["changes"]["review"]
+        self.assertIn("Required check count: expected stdout changed", findings)
         self.assertTrue(any("5 to 1" in f for f in findings), findings)
         self.assertTrue(any("digest removed" in f for f in findings), findings)
 

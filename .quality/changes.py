@@ -204,6 +204,11 @@ def review_changes(root, base, files, policy):
                         detail = f"{new['rule']} changed from {old.get('mode')} to {new['mode']}"
                     elif old.get("sha256") and "sha256" not in new:
                         detail = "pinned digest removed"
+                    elif (
+                        new["kind"] == "stdout"
+                        and old.get("expected") != new["expected"]
+                    ):
+                        detail = "expected stdout changed"
                     elif new["kind"] == "junit":
                         before, after = (
                             old.get("minimum_tests", 1),

@@ -46,3 +46,32 @@ Run these commands from Repository Quality to repeat the baseline check against 
 ./quality init /path/to/Misty --config examples/misty-router-storage.json
 (cd /path/to/Misty && ./quality verify --json)
 ```
+
+## Read back the saved event count
+
+Misty documents that its offline collector counts each completed event once. We used its synthetic example of a successful meeting finalization twice, with a timestamp inside the collector's retention window. The adapter runs the public import command, waits for that process to exit, and starts the public summary command against the same temporary database. It prints the saved count. The policy expects `1\n`. [Collector contract and offline workflow](https://github.com/UTMIST/Misty/blob/612bb7e6bedde672c061ca6c6514d575465278b3/docs/OBSERVABILITY-COLLECTION.md#offline-replay) · [Pilot adapter](../../benchmarks/misty-collector)
+
+| Input on pinned Misty revision `612bb7e` | Observed count | Installed verifier |
+| --- | --- | --- |
+| Original collector, same event supplied twice | 1 | Passed |
+| Disposable source changed to open an in-memory database on each invocation | 0, although import and summary both exited zero | Failed |
+| Observer exited zero and printed nothing | Missing stdout | Failed |
+| Original collector and observer restored | 1 | Passed |
+
+Preview and installation returned identical plans. Repeating installation proposed zero edits. All four verification runs passed the tracked-write check. The eight native collector tests also passed on the intact checkout. This trial uses local synthetic data, fresh CLI processes and a temporary database. The policy was installed only in a disposable copy of the telemetry component.
+
+To reproduce, run from Repository Quality with Git and Python available.
+
+```sh
+verifier=$(pwd)
+trial=$(mktemp -d)
+git clone --quiet https://github.com/UTMIST/Misty.git "$trial/Misty"
+git -C "$trial/Misty" checkout --quiet 612bb7e6bedde672c061ca6c6514d575465278b3
+cd "$trial/Misty/scripts/telemetry"
+cp -R "$verifier/benchmarks/misty-collector" quality-pilot
+"$verifier/quality" init . --add-check quality-pilot/check.json --dry-run
+"$verifier/quality" init . --add-check quality-pilot/check.json
+./quality verify --check-writes --json
+```
+
+For the lost-state control in the disposable copy, change the first argument of `sqlite3.connect` in `store.py` from `path` to `":memory:"`. Run the same verification command and restore that file from Git. For the missing-output control, replace `quality-pilot/observe.py` with `raise SystemExit(0)`. Restore the adapter and rerun for the passing control.
