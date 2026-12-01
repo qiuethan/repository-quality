@@ -27,14 +27,57 @@ async function chooseReport(main) {
   await expect(main.locator('#run-checks .attention')).toHaveText(ids[0] + ' — failed');
 }
 
+async function pinchCanvas(page, canvas, node) {
+  const before = await node.boundingBox();
+  const bounds = await canvas.boundingBox();
+  const x = bounds.x + bounds.width / 2, y = bounds.y + 15;
+  const input = await page.context().newCDPSession(page);
+  const fingers = distance => [{x: x - distance, y, id: 1}, {x: x + distance, y, id: 2}];
+  await input.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(30)});
+  await input.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(60)});
+  await input.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+  await input.detach();
+  expect((await node.boundingBox()).width).toBeGreaterThan(before.width * 1.5);
+}
+
 for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
   test(`return from source to the same walkthrough on ${size}`, async ({page}) => {
     await page.setViewportSize({width, height: 844});
     await page.goto(process.env.READER_URL);
     const main = page.getByRole('main');
     const map = main.getByRole('navigation', {name: 'Feature map'});
-    await expect(map.getByRole('link')).toHaveCount(3);
-    await map.getByRole('link', {name: 'Check a change'}).click();
+    const check = map.getByRole('button', {name: 'Check a change', exact: true});
+    await expect(check).toBeVisible();
+    const initial = await check.boundingBox();
+    await map.getByRole('button', {name: 'Zoom in', exact: true}).click();
+    expect((await check.boundingBox()).width).toBeGreaterThan(initial.width);
+    await map.getByRole('button', {name: 'Fit map', exact: true}).click();
+    const fitted = await check.boundingBox();
+    const canvas = map.getByRole('group', {name: /^Map canvas/});
+    if (size === 'mobile') {
+      await pinchCanvas(page, canvas, check);
+      await map.getByRole('button', {name: 'Fit map', exact: true}).click();
+    }
+    await canvas.focus();
+    await page.keyboard.press('ArrowRight');
+    expect((await check.boundingBox()).x).toBeLessThan(fitted.x);
+    const area = await canvas.boundingBox();
+    await page.mouse.move(area.x + 5, area.y + 6);
+    await page.mouse.down();
+    await page.mouse.move(area.x + 80, area.y + 18, {steps: 4});
+    await page.mouse.up();
+    expect((await check.boundingBox()).x).toBeGreaterThan(fitted.x);
+    await map.getByRole('button', {name: 'Fit map', exact: true}).click();
+    await check.click();
+    await expect(map.getByRole('link', {name: 'run_check', exact: true})).toBeVisible();
+    await map.getByRole('button', {name: 'Why the release notes check failed', exact: true}).click();
+    await map.getByRole('link', {name: 'artifact', exact: true}).click();
+    await expect(main.locator('#source[open] .source-line code').first()).toContainText('def artifact(');
+    await main.getByRole('link', {name: 'Back to the feature map', exact: true}).click();
+    await expect(map.getByRole('link', {name: 'artifact', exact: true})).toBeVisible();
+    await map.getByRole('button', {name: 'Whole project', exact: true}).click();
+    await check.click();
+    await map.getByRole('link', {name: 'Read walkthrough', exact: true}).click();
     await main.getByRole('link', {name: 'Show code for Run check'}).click();
     await expect(main.locator('#source[open] .source-line code').first()).toContainText('def run_check(');
     await main.getByRole('link', {name: 'Back to Check a change'}).click();
@@ -68,9 +111,8 @@ for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
     await expect(main).toContainText('1/1 required checks passed.');
 
     await main.getByRole('link', {name: 'Feature map', exact: true}).click();
-    await map.getByText('More features', {exact: true}).click();
-    await expect(map.getByRole('link', {name: 'Replay historical defects'})).toBeVisible();
-    await map.getByRole('link', {name: 'Adopt it in a repository'}).click();
+    await map.getByRole('combobox', {name: 'Find a feature'}).selectOption({label: 'Adopt it in a repository'});
+    await map.getByRole('link', {name: 'Read walkthrough', exact: true}).click();
     const adoption = page.url();
     await main.getByRole('link', {name: 'Read the implementation'}).click();
     await expect(main.getByRole('heading', {level: 1})).toHaveText('Install');

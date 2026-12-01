@@ -54,6 +54,8 @@ FILES = (
     ".quality/doc_reader.py",
     ".quality/project_guide.py",
     ".quality/reader.html",
+    ".quality/reader_map.py",
+    ".quality/reader_map.js",
     ".quality/reader_navigation.py",
     ".quality/ts-docs.cjs",
     ".quality/integration.py",

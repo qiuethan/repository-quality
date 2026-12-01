@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from reader_map import map_href, map_html
 from reader_navigation import feature_href, link, section_markers, source_return_link
 from checks import inside
 from inspection import SKIP_DIRS
@@ -636,7 +637,7 @@ def walkthrough_article(guide, topics, selected):
             404,
         )
     parts = [
-        '<a class="back" href="?#walkthroughs">Feature map</a>',
+        f'<a class="back" href="{map_href(selected)}">Feature map</a>',
         f"<h1>{escape(topics[selected])}</h1>",
     ]
     if selected == "verification":
@@ -664,17 +665,7 @@ def overview_article(guide, topics, ordered):
     if guide["about"]:
         parts.append('<p class="lead">' + inline(guide["about"]) + "</p>")
     if ordered:
-        parts.append(
-            '<nav id="walkthroughs" aria-labelledby="map-title"><h2 id="map-title">Feature map</h2>'
-        )
-        parts.append(map_links(topics, ordered[:3]))
-        if len(ordered) > 3:
-            parts.append(
-                "<details><summary>More features</summary>"
-                + map_links(topics, ordered[3:])
-                + "</details>"
-            )
-        parts.append("</nav>")
+        parts.append(map_html(guide, topics, ordered, map_links(topics, ordered)))
     else:
         parts.append(
             '<p>No walkthroughs were found. <a href="?view=files">Browse source files</a></p>'
@@ -739,11 +730,14 @@ class Reader:
                 self.guide, self.guide_stamps = build_guide(self.root, self.files)
             return self.guide, guide_revision(self.guide_stamps)
 
-    def source_page(self, name, symbol, feature):
+    def source_page(self, name, symbol, feature, view):
         status = 200
         heading = title(symbol) if symbol else Path(name).name
         revision = "unavailable"
         back_link, evidence = self.walkthrough_context(feature)
+        if view in {"map", "map-overview"}:
+            origin = map_href(feature if view == "map" else None)
+            back_link = f'<a class="back" href="{origin}">Back to the feature map</a>'
         cited = any(file == name and target == symbol for _, file, target in evidence)
         try:
             data = self.read(name)
@@ -802,7 +796,9 @@ class Reader:
 
     def page(self, name, symbol, view=None, feature=None):
         if name is not None:
-            heading, body, revision, status = self.source_page(name, symbol, feature)
+            heading, body, revision, status = self.source_page(
+                name, symbol, feature, view
+            )
         elif view == "files":
             heading, body, revision, status = self.files_page()
         else:

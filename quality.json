@@ -12,7 +12,7 @@
       "kind": "stdout",
       "expected": "Test suite executed and passed.\n",
       "argv": ["{python}", "-B", "scripts/run_test_suite.py", "tests/test_source_docs.py"],
-      "applies_to": [".quality/project_guide.py", ".quality/doc_reader.py", ".quality/reader_navigation.py", "tests/reader_coverage.py", ".quality/reader.html", ".quality/source_docs.py", ".quality/ts-docs.cjs", ".quality/runner.py", ".quality/setup.py", "tests/test_source_docs.py", "tests/typescript"]
+      "applies_to": [".quality/project_guide.py", ".quality/doc_reader.py", ".quality/reader_navigation.py", "tests/reader_coverage.py", ".quality/reader.html", ".quality/reader_map.py", ".quality/reader_map.js", ".quality/source_docs.py", ".quality/ts-docs.cjs", ".quality/runner.py", ".quality/setup.py", "tests/test_source_docs.py", "tests/typescript"]
     },
     {
       "id": "reader-browser-journey",
@@ -24,7 +24,7 @@
         {"classname": "reader-navigation.spec.cjs", "name": "return from source to the same walkthrough on desktop"},
         {"classname": "reader-navigation.spec.cjs", "name": "return from source to the same walkthrough on mobile"}
       ],
-      "applies_to": ["README.md", ".quality/reader.html", ".quality/doc_reader.py", ".quality/project_guide.py", ".quality/reader_navigation.py", "tests/reader_journey.py", "tests/typescript/reader-navigation.spec.cjs"]
+      "applies_to": ["README.md", ".quality/reader.html", ".quality/reader_map.py", ".quality/reader_map.js", ".quality/doc_reader.py", ".quality/project_guide.py", ".quality/reader_navigation.py", "tests/reader_journey.py", "tests/typescript/reader-navigation.spec.cjs"]
     },
     {
       "id": "reader-navigation-coverage",

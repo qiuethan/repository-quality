@@ -1,0 +1,109 @@
+"""Build the reader's navigable graph from the current guide and its source references."""
+
+import json
+from html import escape
+from pathlib import Path
+from urllib.parse import urlencode
+
+from project_guide import is_test
+
+SCRIPT = Path(__file__).with_name("reader_map.js")
+
+
+def map_href(topic):
+    return "?#" + (escape(urlencode({"map": topic})) if topic else "walkthroughs")
+
+
+def source_node(file, symbol="", *, line=None, label=None):
+    query = {"file": file}
+    if symbol:
+        query["symbol"] = symbol
+    anchor = f"L{line}" if line else "source"
+    href = "?" + urlencode(query) + "#" + anchor
+    return href, {
+        "label": label or symbol,
+        "kind": "Test" if is_test(file) else "Code",
+        "detail": file,
+        "url": href,
+    }
+
+
+def task_connections(task):
+    handler = task.get("implementation")
+    if handler:
+        yield "implemented by", source_node(handler["file"], handler["symbol"])
+    for _, file, symbol in task["sources"]:
+        relation = "tested by" if is_test(file) else "explained by"
+        yield relation, source_node(file, symbol)
+
+
+def function_connections(feature, topics):
+    item = feature["item"]
+    yield "defined in", source_node(feature["file"], item["name"])
+    for file, entry in feature["steps"]:
+        other = file + "#" + entry["name"]
+        yield (
+            "calls",
+            (other, None) if other in topics else source_node(file, entry["name"]),
+        )
+    for row in feature["rows"]:
+        yield "tested by", source_node(row["file"], line=row["line"], label=row["test"])
+
+
+def connections(guide, key, topics):
+    if key in guide["tasks"]:
+        yield from task_connections(guide["tasks"][key])
+    elif key in guide["examples"]:
+        yield from function_connections(guide["examples"][key], topics)
+    elif key == "verification":
+        for symbol in ("run_check", "checks_passed", "validate"):
+            if symbol in guide["verification_sources"]:
+                yield "uses", source_node(".quality/runner.py", symbol)
+        for target, task in guide["tasks"].items():
+            if task["file_rule"]:
+                yield "has example", (target, None)
+
+
+def graph_data(guide, topics, ordered):
+    nodes = {"": {"label": guide["name"], "kind": "Project"}}
+    edges = {}
+    for key in ordered:
+        task = guide["tasks"].get(key, {})
+        kind = "Example" if task.get("exercise") or task.get("file_rule") else "Feature"
+        nodes[key] = {
+            "label": topics[key],
+            "kind": kind,
+            "url": "?" + urlencode({"feature": key}),
+        }
+        edges["", key, "includes"] = None
+        for relation, (target, node) in connections(guide, key, topics):
+            if node:
+                nodes[target] = node
+            edges[key, target, relation] = None
+    return {
+        "nodes": nodes,
+        "topics": ordered,
+        "edges": [
+            {"from": start, "to": end, "relation": relation}
+            for start, end, relation in edges
+        ],
+    }
+
+
+def map_html(guide, topics, ordered, fallback):
+    data = escape(json.dumps(graph_data(guide, topics, ordered), ensure_ascii=False))
+    return (
+        f'<nav id="walkthroughs" aria-label="Feature map" data-graph="{data}">'
+        '<div class="atlas" hidden><div class="atlas-tools"><h2>Feature map</h2>'
+        '<select aria-label="Find a feature"><option value="">Whole project</option></select></div>'
+        '<div class="atlas-viewport" tabindex="0" role="group" aria-label="Map canvas. Use arrow keys to pan, plus and minus to zoom.">'
+        '<div class="atlas-plane"><svg class="atlas-edges" aria-hidden="true"></svg>'
+        '<div class="atlas-nodes"></div></div></div>'
+        '<div class="atlas-bar"><span class="atlas-legend"></span><div class="atlas-controls">'
+        '<button type="button" aria-label="Zoom out">−</button><button type="button" aria-label="Zoom in">+</button>'
+        '<button type="button" aria-label="Fit map">Fit map</button></div></div>'
+        '<div class="atlas-detail"><button type="button" class="atlas-back">Whole project</button>'
+        '<strong class="sr-only" aria-live="polite"></strong><a class="atlas-read">Read walkthrough</a></div></div>'
+        f'<details class="atlas-index" open><summary>Browse all features</summary>{fallback}</details></nav>'
+        f"<script>{SCRIPT.read_text(encoding='utf-8')}</script>"
+    )

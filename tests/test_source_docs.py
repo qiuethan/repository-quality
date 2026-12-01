@@ -1,6 +1,8 @@
 """Read documentation through the launcher against changing, uncommitted source."""
 
+import html
 import json
+import re
 import os
 import signal
 import subprocess
@@ -149,6 +151,10 @@ def shipping(total):
         self.assertIn("feature=cart.py%23checkout&amp;file=rates.py", page)
         source = reader.page("rates.py", "shipping", feature=key)[1]
         self.assertIn('href="?feature=cart.py%23checkout">Back to Checkout', source)
+        mapped = reader.page("rates.py", "shipping", "map", key)[1]
+        self.assertIn('href="?#map=cart.py%23checkout">Back to the feature map', mapped)
+        overview = reader.page("rates.py", "shipping", "map-overview", key)[1]
+        self.assertIn('href="?#walkthroughs">Back to the feature map', overview)
         self.assertIn("file=rates.py&amp;symbol=shipping", page)
         self.assertIn("file=test_cart.py#L3", page)
         before = reader.revision(None)
@@ -156,6 +162,34 @@ def shipping(total):
         self.assertNotEqual(before, reader.revision(None))
         self.assertIn("is at least 80", reader.page(None, None, feature=key)[1])
         self.assertEqual(reader.page(None, None, feature="missing")[0], 404)
+
+    def test_map_updates_the_connections_when_a_function_stops_calling_a_helper(self):
+        cart = self.repo / "cart.py"
+        cart.write_text("from rates import fee\ndef checkout(): return fee()\n")
+        (self.repo / "rates.py").write_text("def fee(): return 5\n")
+        (self.repo / "test_cart.py").write_text(
+            "from cart import checkout\ndef test_price(): assert checkout() == 5\n"
+        )
+        reader = Reader(self.repo)
+
+        def connections():
+            page = reader.page(None, None)[1]
+            payload = re.search(r'data-graph="([^"]+)"', page)
+            self.assertIsNotNone(
+                payload, "The overview must publish its live relationships"
+            )
+            graph = json.loads(html.unescape(payload[1]))
+            return {
+                (edge["relation"], graph["nodes"][edge["to"]]["label"])
+                for edge in graph["edges"]
+                if edge["from"] == "cart.py#checkout"
+            }
+
+        self.assertIn(("calls", "Fee"), connections())
+        self.assertIn(("tested by", "test_price"), connections())
+        cart.write_text("def checkout(): return 5\n")
+        self.assertNotIn(("calls", "Fee"), connections())
+        self.assertIn(("tested by", "test_price"), connections())
 
     def test_decision_map_follows_edits_to_a_function_and_keeps_other_paths_readable(
         self,
@@ -218,7 +252,7 @@ def shipping(total):
             feature.index("The preview displays the result."),
             feature.index("Preview ready"),
         )
-        self.assertIn('href="?#walkthroughs">Feature map', feature)
+        self.assertIn('href="?#map=task-deploy-a-preview">Feature map', feature)
         (self.repo / "quality.json").write_text("{")
         self.assertIn("Verification setup", reader.page(None, None)[1])
 
