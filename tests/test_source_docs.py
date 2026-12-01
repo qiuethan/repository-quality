@@ -193,6 +193,84 @@ def shipping(total):
         self.assertNotIn(("calls", "Fee"), connections())
         self.assertIn(("tested by", "test_price"), connections())
 
+    def implementation_calls(self, reader, file, symbol):
+        page = reader.page(None, None)[1]
+        payload = re.search(r'data-graph="([^"]+)"', page)
+        graph = json.loads(html.unescape(payload[1]))
+        url = f"?file={file}&symbol={symbol}#source"
+        return [
+            graph["nodes"][key]["label"] for key in graph.get("calls", {}).get(url, [])
+        ]
+
+    def test_documented_feature_can_have_two_independent_code_roots(self):
+        (self.repo / "README.md").write_text(
+            "# Orders\n\n## Place an order\n\nReserve stock and arrange delivery.\n\n"
+            '[Reserve stock](warehouse.py "_reserve")\n\n'
+            '[Arrange delivery](dispatch.py "_send")\n\n'
+            "```sh\norder submit\n```\n"
+        )
+        (self.repo / "warehouse.py").write_text(
+            "def _reserve(): return _count()\ndef _count(): return 2\n"
+        )
+        (self.repo / "dispatch.py").write_text(
+            "def _send(): return _label()\ndef _label(): return 'ready'\n"
+        )
+        reader = Reader(self.repo)
+        self.assertEqual(
+            self.implementation_calls(reader, "warehouse.py", "_reserve"), ["_count"]
+        )
+        self.assertEqual(
+            self.implementation_calls(reader, "dispatch.py", "_send"), ["_label"]
+        )
+
+    def test_python_tree_follows_siblings_and_a_private_helper_after_an_edit(self):
+        (self.repo / "app.py").write_text(
+            "from pricing import quote as price\n"
+            "def checkout(items):\n    if items: return price(items) + _fee()\n"
+            "def _fee(): return 1\n"
+        )
+        pricing = self.repo / "pricing.py"
+        pricing.write_text(
+            "def quote(items): return _round(sum(items))\n"
+            "def _round(value): return quote([value]) if value < 0 else value\n"
+        )
+        reader = Reader(self.repo)
+        self.assertEqual(
+            self.implementation_calls(reader, "app.py", "checkout"), ["quote", "_fee"]
+        )
+        self.assertEqual(
+            self.implementation_calls(reader, "pricing.py", "quote"), ["_round"]
+        )
+        self.assertEqual(
+            self.implementation_calls(reader, "pricing.py", "_round"), ["quote"]
+        )
+        pricing.write_text("def quote(items): return sum(items)\n")
+        self.assertEqual(self.implementation_calls(reader, "pricing.py", "quote"), [])
+
+    def test_typescript_tree_resolves_arrow_functions_and_excludes_callback_bodies(
+        self,
+    ):
+        (self.repo / "app.ts").write_text(
+            "import {rate as price} from './rates';\n"
+            "const fee = () => 1;\n"
+            "export function checkout(n: number) {\n"
+            "  const later = () => unused();\n"
+            "  if (n) return price(n) + fee();\n"
+            "}\nfunction unused() {}\n"
+        )
+        (self.repo / "rates.ts").write_text(
+            "export function rate(n: number) { return Math.ceil(tax(n)); }\n"
+            "function tax(n: number) { return n * 1.1; }\n"
+        )
+        with patch.dict(os.environ, self.env):
+            reader = Reader(self.repo)
+            self.assertEqual(
+                self.implementation_calls(reader, "app.ts", "checkout"), ["rate", "fee"]
+            )
+            self.assertEqual(
+                self.implementation_calls(reader, "rates.ts", "rate"), ["tax"]
+            )
+
     def test_decision_map_follows_edits_to_a_function_and_keeps_other_paths_readable(
         self,
     ):

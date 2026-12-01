@@ -71,7 +71,7 @@ The report pairs your local edits with the checks that cover them. If a check fa
 
 ## Read documentation from live source
 
-Open the feature map to see what the project does. Select a feature to explore its code and tests, or read its walkthrough for worked examples.
+Open the feature map to see what the project does. Select a feature to see where it starts. Expand a function to see which project functions it calls, or follow its source link to read the code. Worked examples are in the feature walkthrough.
 
 ```sh
 ./quality docs

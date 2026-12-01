@@ -5,7 +5,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import urlencode
 
-from project_guide import is_test
+from project_guide import VERIFICATION_FUNCTIONS, is_test, title
 
 SCRIPT = Path(__file__).with_name("reader_map.js")
 
@@ -56,7 +56,7 @@ def connections(guide, key, topics):
     elif key in guide["examples"]:
         yield from function_connections(guide["examples"][key], topics)
     elif key == "verification":
-        for symbol in ("run_check", "checks_passed", "validate"):
+        for symbol in VERIFICATION_FUNCTIONS:
             if symbol in guide["verification_sources"]:
                 yield "uses", source_node(".quality/runner.py", symbol)
 
@@ -75,7 +75,17 @@ def graph_data(guide, topics, ordered):
             if node:
                 nodes[target] = node
             edges[key, target, relation] = None
+    sources = {}
+    for key in guide["implementation_calls"]:
+        url, node = source_node(*key)
+        node["title"] = title(key[1])
+        nodes[url] = node
+        sources[key] = url
     return {
+        "calls": {
+            sources[key]: [sources[child] for child in children]
+            for key, children in guide["implementation_calls"].items()
+        },
         "nodes": nodes,
         "topics": ordered,
         "edges": [
@@ -91,6 +101,8 @@ def map_html(guide, topics, ordered, fallback):
         f'<nav id="walkthroughs" aria-label="Feature map" data-graph="{data}">'
         '<div class="atlas" hidden><div class="atlas-tools"><h2>Feature map</h2>'
         '<select aria-label="Find a feature"><option value="">Whole project</option></select></div>'
+        '<section class="implementation" aria-label="Implementation" tabindex="-1" hidden>'
+        '<p class="tree-caption">Implementation</p><h2></h2><div class="tree-scroll"><ul class="call-tree"></ul></div><div class="tree-evidence"></div></section>'
         '<div class="atlas-viewport" tabindex="0" role="group" aria-label="Map canvas. Use arrow keys to pan, plus and minus to zoom.">'
         '<div class="atlas-plane"><svg class="atlas-edges" aria-hidden="true"></svg>'
         '<div class="atlas-nodes"></div></div></div>'

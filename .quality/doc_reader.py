@@ -16,7 +16,7 @@ from reader_map import map_href, map_html
 from reader_navigation import feature_href, link, section_markers, source_return_link
 from checks import inside
 from inspection import SKIP_DIRS
-from project_guide import build_guide, stamp
+from project_guide import build_guide, stamp, title
 from project_guide import revision as guide_revision
 from rule_packs import source_paths
 from source_docs import JS_EXTENSIONS, read_document
@@ -56,12 +56,6 @@ def paragraphs(text):
         else:
             blocks.append("<p>" + inline(" ".join(lines)) + "</p>")
     return "".join(blocks)
-
-
-def title(name):
-    short = name.rsplit(".", 1)[-1]
-    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", short).strip("_").replace("_", " ")
-    return words[:1].upper() + words[1:] or name
 
 
 def conditional_action(enclosing, action):

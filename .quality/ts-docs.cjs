@@ -131,10 +131,20 @@ function statementWalker(ts, file, context) {
   return walk;
 }
 
+function bindFunctionValues(ts, statement, bindings) {
+  for (const decl of statement.declarationList.declarations) {
+    const value = decl.initializer;
+    if (ts.isIdentifier(decl.name) && value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) {
+      bindings.set(decl.name.text, ['', decl.name.text]);
+    }
+  }
+}
+
 function moduleBindings(ts, file) {
   const bindings = new Map();
   for (const statement of file.statements) {
     if (ts.isFunctionDeclaration(statement) && statement.name) bindings.set(statement.name.text, ['', statement.name.text]);
+    if (ts.isVariableStatement(statement)) bindFunctionValues(ts, statement, bindings);
     if (!ts.isImportDeclaration(statement)) continue;
     const names = statement.importClause?.namedBindings;
     if (names && ts.isNamedImports(names)) {
@@ -144,34 +154,28 @@ function moduleBindings(ts, file) {
   return bindings;
 }
 
-function callCandidates(ts, file, fn, shadowed) {
-  const candidates = [];
-  if (fn.body && ts.isBlock(fn.body)) {
-    for (const stmt of fn.body.statements) {
-      if (ts.isReturnStatement(stmt) || ts.isExpressionStatement(stmt)) candidates.push(stmt.expression);
-      if (ts.isVariableStatement(stmt)) {
-        for (const decl of stmt.declarationList.declarations) {
-          shadowed.add(decl.name.getText(file));
-          candidates.push(decl.initializer);
-        }
-      }
-    }
-  } else candidates.push(fn.body);
-  return candidates;
+function bindingNames(ts, name, names) {
+  if (ts.isIdentifier(name)) names.add(name.text);
+  else for (const element of name.elements || []) {
+    if (element.name) bindingNames(ts, element.name, names);
+  }
 }
 
-function directCalls(ts, file, fn, inputs, bindings) {
-  const calls = [];
-  const shadowed = new Set(inputs);
-  const candidates = callCandidates(ts, file, fn, shadowed);
-  for (let value of candidates) {
-    if (value && ts.isAwaitExpression(value)) value = value.expression;
-    if (value && ts.isCallExpression(value) && ts.isIdentifier(value.expression) && !shadowed.has(value.expression.text)) {
-      const target = bindings.get(value.expression.text);
-      if (target) calls.push(target);
+function directCalls(ts, fn, bindings) {
+  const names = [];
+  const shadowed = new Set();
+  for (const param of fn.parameters) bindingNames(ts, param.name, shadowed);
+  function visit(node) {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) {
+      if (node.name && (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node))) shadowed.add(node.name.text);
+      return;
     }
+    if (ts.isVariableDeclaration(node)) bindingNames(ts, node.name, shadowed);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) names.push(node.expression.text);
+    ts.forEachChild(node, visit);
   }
-  return calls;
+  if (fn.body) visit(fn.body);
+  return names.filter(name => bindings.has(name) && !shadowed.has(name)).map(name => bindings.get(name));
 }
 
 function entries(ts, filename, source, requestedExcerpt) {
@@ -214,7 +218,7 @@ function entries(ts, filename, source, requestedExcerpt) {
     const qualified = qualify(parent, name);
     const item = entry(qualified, 'Function', fn, docsNode);
     item.inputs = fn.parameters.map(param => param.name.getText(file));
-    item.calls = directCalls(ts, file, fn, item.inputs, bindings);
+    item.calls = directCalls(ts, fn, bindings);
     if (fn.body && ts.isBlock(fn.body)) walk(item, fn.body, 0);
     else if (fn.body) item.steps.push([line(fn.body), 0, 'Return ' + expression(fn.body) + '.']);
   }

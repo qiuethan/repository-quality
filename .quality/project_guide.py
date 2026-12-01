@@ -10,6 +10,13 @@ from checks import inside
 from source_docs import JS_EXTENSIONS, javascript_entries, read_document
 
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
+VERIFICATION_FUNCTIONS = ("run_check", "checks_passed", "validate")
+
+
+def title(name):
+    short = name.rsplit(".", 1)[-1]
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", short).strip("_").replace("_", " ")
+    return words[:1].upper() + words[1:] or name
 
 
 def is_test(name):
@@ -395,28 +402,57 @@ def public_functions(inputs, file):
     }
 
 
-def implementation_steps(inputs, files, feature):
-    steps = []
-    seen = set()
-    for module, symbol in feature["item"].get("calls", []):
-        target = (
-            resolve_module(files, feature["file"], module)
-            if module
-            else feature["file"]
-        )
+def resolved_calls(inputs, files, file, item):
+    targets = {}
+    for module, symbol in item.get("calls", []):
+        target = resolve_module(files, file, module) if module else file
+        if target:
+            entry = file_declarations(inputs, target).get(symbol)
+            if entry and entry["kind"] == "Function":
+                targets[target, symbol] = None
+    return list(targets)
+
+
+def task_entry_points(inputs, task):
+    handler = task.get("implementation")
+    if handler:
+        yield handler["file"], handler["symbol"]
+        return
+    for _, file, symbol in task["sources"]:
         if (
-            not target
-            or (target, symbol) in seen
-            or (target == feature["file"] and symbol == feature["item"]["name"])
+            not is_test(file)
+            and file_declarations(inputs, file)[symbol]["kind"] == "Function"
         ):
+            yield file, symbol
+
+
+def implementation_graph(inputs, files, examples, tasks, verification):
+    pending = [(f["file"], f["item"]["name"]) for f in examples.values()]
+    for task in tasks.values():
+        pending.extend(task_entry_points(inputs, task))
+    pending.extend(
+        (".quality/runner.py", s) for s in VERIFICATION_FUNCTIONS if s in verification
+    )
+    calls = {}
+    while pending:
+        key = pending.pop()
+        if key in calls:
             continue
-        entry = public_functions(inputs, target).get(symbol)
-        if entry:
-            steps.append((target, entry))
-            seen.add((target, symbol))
-        if len(steps) == 4:
-            break
-    return steps
+        file, symbol = key
+        entry = file_declarations(inputs, file)[symbol]
+        calls[key] = resolved_calls(inputs, files, file, entry)
+        pending.extend(calls[key])
+    return calls
+
+
+def attach_walkthrough_steps(inputs, examples, calls):
+    for feature in examples.values():
+        key = (feature["file"], feature["item"]["name"])
+        feature["steps"] = [
+            (file, file_declarations(inputs, file)[symbol])
+            for file, symbol in calls[key]
+            if (file, symbol) != key
+        ][:4]
 
 
 def project_policy(inputs, root):
@@ -461,8 +497,6 @@ def application_features(inputs, files):
     tests = [f for f in application if is_test(f)]
     examples = worked_examples(inputs, set(application), tests)
     include_public_functions(inputs, application, examples)
-    for feature in examples.values():
-        feature["steps"] = implementation_steps(inputs, set(application), feature)
     return examples
 
 
@@ -522,7 +556,10 @@ def build_guide(root, files):
         attach_task_handlers(inputs, tasks, files)
     runner = ".quality/runner.py"
     sources = file_declarations(inputs, runner) if policy and runner in files else {}
+    calls = implementation_graph(inputs, set(files), examples, tasks, sources)
+    attach_walkthrough_steps(inputs, examples, calls)
     return {
+        "implementation_calls": calls,
         "verification_sources": sources.keys(),
         "name": str(name),
         "about": str(about),

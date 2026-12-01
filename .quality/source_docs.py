@@ -270,31 +270,35 @@ def declaration_type(node):
     return kind, inputs
 
 
-def called_binding(statement, bindings, shadowed):
-    if not isinstance(statement, (ast.Assign, ast.AnnAssign, ast.Return, ast.Expr)):
-        return None
-    value = statement.value
-    if isinstance(value, ast.Await):
-        value = value.value
-    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
-        target = bindings.get(value.func.id)
-        if target and value.func.id not in shadowed:
-            return target
+def function_body(body):
+    pending = list(reversed(body))
+    while pending:
+        part = pending.pop()
+        yield part
+        if not isinstance(part, (*DEFINITIONS, ast.Lambda)):
+            pending.extend(reversed(list(ast.iter_child_nodes(part))))
+
+
+def local_binding(part):
+    if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store):
+        return part.id
+    if isinstance(part, DEFINITIONS) or isinstance(part, ast.ExceptHandler):
+        return part.name
+    if isinstance(part, ast.alias):
+        return part.asname or part.name.split(".")[0]
     return None
 
 
 def direct_calls(node, inputs, bindings):
-    shadowed = set(inputs) | {
-        part.id
-        for part in ast.walk(node)
-        if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)
-    }
-    calls = []
-    for statement in node.body:
-        target = called_binding(statement, bindings, shadowed)
-        if target:
-            calls.append(target)
-    return calls
+    shadowed = set(inputs)
+    names = []
+    for part in function_body(node.body):
+        shadowed.add(local_binding(part))
+        if isinstance(part, ast.Call) and isinstance(part.func, ast.Name):
+            names.append(part.func.id)
+    return [
+        bindings[name] for name in names if name in bindings and name not in shadowed
+    ]
 
 
 def python_entries(name, data):

@@ -72,6 +72,116 @@
     return url.href;
   }
 
+  const tree = atlas.querySelector('.implementation');
+  let toggled = new Set();
+
+  function branchStorage() {
+    return 'implementation:' + location.pathname + '#' + current;
+  }
+
+  function restoreBranches() {
+    try { return new Set(JSON.parse(sessionStorage.getItem(branchStorage()) || '[]')); }
+    catch { return new Set(); }
+  }
+
+  function sourceLink(node) {
+    const link = document.createElement('a');
+    link.href = sourceURL(node, current);
+    link.textContent = node.label;
+    link.title = node.detail + ' · ' + node.label;
+    return link;
+  }
+
+  function branchControl(row, children, path, initiallyOpen) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const list = document.createElement('ul');
+    list.className = 'call-tree';
+    row.parentElement.append(list);
+    const storageKey = JSON.stringify(path);
+    function show(open) {
+      button.setAttribute('aria-expanded', String(open));
+      list.hidden = !open;
+      if (open && !list.childElementCount) {
+        for (const child of children) list.append(branch(child, path, false));
+      }
+    }
+    button.onclick = () => {
+      if (toggled.has(storageKey)) toggled.delete(storageKey);
+      else toggled.add(storageKey);
+      show(list.hidden);
+      try { sessionStorage.setItem(branchStorage(), JSON.stringify([...toggled])); }
+      catch { /* Branches still open when storage is unavailable. */ }
+    };
+    show(initiallyOpen !== toggled.has(storageKey));
+    return button;
+  }
+
+  function branch(key, ancestors, initiallyOpen) {
+    const node = graph.nodes[key];
+    const item = document.createElement('li');
+    const row = document.createElement('div');
+    row.className = 'call-row';
+    item.append(row);
+    const recursive = ancestors.includes(key);
+    const children = graph.calls[key] || [];
+    const canExpand = children.length > 0 && !recursive;
+    const name = canExpand ? branchControl(row, children, [...ancestors, key], initiallyOpen)
+      : document.createElement('span');
+    name.className = 'call-name';
+    name.textContent = node.title || node.label;
+    row.append(name);
+    if (canExpand || recursive) {
+      const count = document.createElement('small');
+      count.textContent = recursive ? 'Already on this branch' : children.length + (children.length === 1 ? ' call' : ' calls');
+      row.append(count);
+    }
+    const link = sourceLink(node);
+    link.className = 'call-source';
+    row.append(link);
+    return item;
+  }
+
+  function treeRoots(edges) {
+    const entries = edges.filter(edge => ['implemented by', 'defined in', 'uses'].includes(edge.relation));
+    if (entries.length) return entries;
+    return edges.filter(edge => edge.relation === 'explained by' && graph.calls[edge.to]);
+  }
+
+  function relatedFeatures(container) {
+    const peers = neighborhood(current).filter(key => graph.nodes[key].kind === 'Feature');
+    if (!peers.length) return;
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Connected features';
+    const list = document.createElement('ul');
+    for (const key of peers) {
+      const link = document.createElement('a');
+      link.href = '#map=' + encodeURIComponent(key);
+      link.textContent = graph.nodes[key].label;
+      const item = document.createElement('li');
+      item.append(link);
+      list.append(item);
+    }
+    details.append(summary, list);
+    container.append(details);
+  }
+
+  function renderTree(roots, edges) {
+    toggled = restoreBranches();
+    tree.firstElementChild.textContent = roots[0].relation === 'explained by' ? 'Referenced code' : 'Implementation';
+    tree.querySelector('h2').textContent = graph.nodes[current].label;
+    tree.querySelector('ul').replaceChildren(...roots.map(edge => branch(edge.to, [], roots.length === 1)));
+    const evidence = tree.querySelector('.tree-evidence');
+    evidence.replaceChildren();
+    for (const edge of edges.filter(edge => ['tested by', 'explained by'].includes(edge.relation) && !roots.includes(edge))) {
+      const line = document.createElement('p');
+      line.append(edge.relation === 'tested by' ? 'Tested by ' : 'Explained by ', sourceLink(graph.nodes[edge.to]));
+      evidence.append(line);
+    }
+    relatedFeatures(evidence);
+  }
+
   function nodeElement(key, point, compact) {
     const node = graph.nodes[key];
     const source = Boolean(node.detail);
@@ -188,11 +298,19 @@
   }
 
   function render() {
+    const previous = current;
     current = activeTopic();
     picker.value = current;
     detail.hidden = !current;
     detail.querySelector('strong').textContent = graph.nodes[current].label;
     detail.querySelector('a').href = graph.nodes[current].url || '?';
+    const edges = outgoingEdges.get(current) || [];
+    const roots = treeRoots(edges);
+    if (roots.length && (tree.hidden || previous !== current)) renderTree(roots, edges);
+    tree.hidden = !roots.length;
+    viewport.hidden = !tree.hidden;
+    atlas.querySelector('.atlas-bar').hidden = viewport.hidden;
+    if (viewport.hidden) return;
     const compact = viewport.clientWidth < 680;
     points = layout(current, compact);
     const container = plane.querySelector('.atlas-nodes');
@@ -276,7 +394,7 @@
   atlas.querySelector('.atlas-legend').textContent = 'Drag to pan · Select a feature to explore';
   atlas.hidden = false;
   map.querySelector('.atlas-index').hidden = true;
-  window.addEventListener('hashchange', () => { render(); viewport.focus({preventScroll: true}); });
+  window.addEventListener('hashchange', () => { render(); (tree.hidden ? viewport : tree).focus({preventScroll: true}); });
   new ResizeObserver(render).observe(viewport);
   render();
 }

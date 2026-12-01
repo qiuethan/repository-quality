@@ -92,6 +92,25 @@ main:has(.atlas) > .lead { font: 1rem/1.5 var(--sans); max-width: 76ch; }
 .atlas-tools { order: -2; }
 .atlas-detail .atlas-read { margin-left: auto; }
 .atlas-read { background: #245940; color: white; border-radius: .35rem; text-decoration: none; font-weight: 600; padding: .45rem .8rem; }
+.implementation { margin: 0; border: 0; padding: clamp(1rem, 3vw, 2.5rem); background: #f5f8f4; }
+.tree-caption { color: var(--muted); font: 600 .85rem/1.3 var(--sans); margin: 0 0 .45rem; }
+.implementation h2 { margin: 0 0 1.25rem; }
+.call-tree { list-style: none; margin: 0; padding: 0; max-width: 58rem; }
+.call-tree .call-tree { margin-left: clamp(.65rem, 2.5vw, 2rem); padding-left: clamp(.65rem, 2.5vw, 2rem); border-left: 1px solid #a5b7aa; }
+.tree-scroll { overflow-x: auto; padding: .25rem; }
+.call-tree li { padding-top: .4rem; }
+.call-row { min-width: min(15rem, 70vw); position: relative; border: 1px solid #c6d2c8; border-radius: .45rem; background: white;
+  padding: .35rem .7rem; display: flex; align-items: center; gap: .2rem .65rem; flex-wrap: wrap; }
+.call-tree .call-tree .call-row::before { position: absolute; content: ""; width: clamp(.65rem, 2.5vw, 2rem);
+  right: 100%; top: 50%; border-top: 1px solid #a5b7aa; }
+.atlas .call-name { padding: .3rem 0; font: 600 1rem/1.35 var(--sans); text-align: left; }
+button.call-name { border: 0; background: transparent; cursor: pointer; }
+.call-name::before { content: "•" / ""; display: inline-block; width: 1.2rem; color: #627c69; }
+.call-name[aria-expanded="true"]::before { content: "▾" / ""; }
+.call-name[aria-expanded="false"]::before { content: "▸" / ""; }
+.call-row small { font-size: .78rem; }
+.call-source { margin-left: auto; max-width: 100%; font: .82rem/1.4 var(--mono); }
+.tree-evidence p { margin: .7rem 0 0; font-size: .9rem; }
 @media (max-width: 720px) {
   .atlas-viewport { height: clamp(26rem, 56vh, 34rem); }
   .atlas .atlas-node { width: 146px; }

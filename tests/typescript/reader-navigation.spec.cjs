@@ -119,6 +119,18 @@ for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
 
     await main.getByRole('link', {name: 'Feature map', exact: true}).click();
     await map.getByRole('combobox', {name: 'Find a feature'}).selectOption({label: 'Adopt it in a repository'});
+    const tree = map.getByRole('region', {name: 'Implementation'});
+    await expect(tree.getByRole('link', {name: 'apply_plan', exact: true})).toBeVisible();
+    const plan = tree.getByRole('button', {name: 'Plan install', exact: true});
+    await plan.click();
+    const inspect = tree.getByRole('link', {name: 'inspect_repo', exact: true});
+    await expect(inspect).toBeVisible();
+    await inspect.click();
+    await expect(main.locator('#source[open] .source-line code').first()).toContainText('def inspect_repo(');
+    await main.getByRole('link', {name: 'Back to the feature map'}).click();
+    await expect(inspect).toBeVisible();
+    await plan.click();
+    await expect(inspect).toBeHidden();
     await map.getByRole('link', {name: 'Read walkthrough', exact: true}).click();
     const adoption = page.url();
     await main.getByRole('link', {name: 'Read the implementation'}).click();

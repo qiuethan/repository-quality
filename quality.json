@@ -24,7 +24,7 @@
         {"classname": "reader-navigation.spec.cjs", "name": "return from source to the same walkthrough on desktop"},
         {"classname": "reader-navigation.spec.cjs", "name": "return from source to the same walkthrough on mobile"}
       ],
-      "applies_to": ["README.md", ".quality/reader.html", ".quality/reader_map.py", ".quality/reader_map.js", ".quality/doc_reader.py", ".quality/project_guide.py", ".quality/reader_navigation.py", "tests/reader_journey.py", "tests/typescript/reader-navigation.spec.cjs"]
+      "applies_to": ["README.md", ".quality/reader.html", ".quality/reader_map.py", ".quality/reader_map.js", ".quality/doc_reader.py", ".quality/project_guide.py", ".quality/source_docs.py", ".quality/ts-docs.cjs", ".quality/reader_navigation.py", "tests/reader_journey.py", "tests/typescript/reader-navigation.spec.cjs"]
     },
     {
       "id": "reader-navigation-coverage",
