@@ -205,6 +205,50 @@ def shipping(total):
         self.assertIn("~~~sh\nrun-example\n~~~", page)
         self.assertIn("The reader shows the complete example.", page)
 
+    def test_walkthrough_with_only_an_exercise_keeps_its_instructions(self):
+        (self.repo / "README.md").write_text(
+            "# Parcel desk\n\n## Ship a parcel\n\n<details><summary>Steps</summary>\n\n"
+            "Select a parcel.\n\n```sh\nship-parcel\n```\n\n</details>\n"
+        )
+        status, page = Reader(self.repo).page(None, None, feature="task-ship-a-parcel")
+        self.assertEqual(status, 200)
+        self.assertIn("Select a parcel.", page)
+        self.assertIn("ship-parcel", page)
+
+    def test_walkthrough_evidence_tracks_its_named_declaration(self):
+        (self.repo / "README.md").write_text(
+            '# Demo\n\nCheck a receipt.\n\n## <a name="receipt"></a>Check the total\n\n'
+            'A negative total fails.\n\n[See the rule](order.py "Order.total")\n\n'
+            "<details><summary>Try it yourself</summary>\n\n```sh\nverify-order\n```\n\n</details>\n"
+        )
+        source = self.repo / "order.py"
+        body = "class Order:\n    def total(self): return 9\n"
+        source.write_text(body)
+        reader = Reader(self.repo)
+
+        def walkthrough():
+            status, html = reader.page(None, None, feature="task-receipt")
+            self.assertEqual(status, 200)
+            return html
+
+        def source_excerpt():
+            status, html = reader.page(
+                "order.py", "Order.total", feature="task-receipt"
+            )
+            self.assertEqual(status, 200)
+            return html.split('<details id="source" open>', 1)[1].split(
+                "</details>", 1
+            )[0]
+
+        self.assertIn("symbol=Order.total", walkthrough())
+        self.assertIn('id="L2"', source_excerpt())
+        source.write_text("\n" + body)
+        self.assertIn('id="L3"', source_excerpt())
+        self.assertNotIn('id="L2"', source_excerpt())
+        source.write_text(body.replace("def total", "def subtotal"))
+        self.assertNotIn("See the rule", walkthrough())
+        self.assertIn("verify-order", walkthrough())
+
     def test_navigation_coverage_reports_executed_source_lines(self):
         report = self.repo / "coverage.xml"
         subprocess.run(

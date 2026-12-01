@@ -173,12 +173,13 @@ def navigation(name, entries, selected, feature):
     )
 
 
-def source_detail(lines, start, end, label):
+def source_detail(lines, start, end, label, *, expanded=False):
     numbered = "".join(
         f'<span class="source-line" id="L{i}"><span aria-hidden="true">{i}</span><code>{escape(line)}</code></span>'
         for i, line in enumerate(lines[start - 1 : end], start)
     )
-    return f'<details id="source"><summary>View source <small>{escape(label)}</small></summary><pre>{numbered}</pre></details>'
+    opened = " open" if expanded else ""
+    return f'<details id="source"{opened}><summary>View source <small>{escape(label)}</small></summary><pre>{numbered}</pre></details>'
 
 
 def observations(facts, lead):
@@ -316,11 +317,11 @@ def module_observations(facts):
     )
 
 
-def article_source(lines, selected):
+def article_source(lines, selected, *, expanded=False):
     start = selected[0]["start"] if selected else 1
     end = (selected[-1]["end"] if selected else None) or len(lines)
     line_label = f"Line {start}" if start == end else f"Lines {start}–{end}"
-    return source_detail(lines, start, end, line_label)
+    return source_detail(lines, start, end, line_label, expanded=expanded)
 
 
 def checks_label(checks, required):
@@ -489,18 +490,54 @@ def task_prose(text):
     return re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text).strip()
 
 
-def task_story(task, key):
+def task_blocks(blocks, *, lead=False):
     parts = []
-    for kind, text in task["blocks"]:
+    for kind, text in blocks:
         if kind == "code":
             parts.append(
                 '<pre class="example-code"><code>' + escape(text) + "</code></pre>"
             )
         elif prose := task_prose(text):
-            if not parts:
+            if lead and not parts:
                 parts.append('<p class="lead">' + inline(prose) + "</p>")
             else:
                 parts.append(paragraphs(prose))
+    return "".join(parts)
+
+
+def evidence_article(name, symbol, entries, source, feature):
+    item, selected = article_context(entries, symbol)
+    return (
+        article_heading(name, symbol, item, False)
+        + article_source(source.splitlines(), selected, expanded=True)
+        + f'<a href="{link(name, feature=feature)}">Open file overview</a>'
+    )
+
+
+def task_evidence(sources, key):
+    links = []
+    for label, file, symbol in sources:
+        href = link(file, symbol, key)
+        links.append(f'<li><a href="{href}">{escape(label)}</a></li>')
+    return (
+        '<nav id="walkthrough-evidence" tabindex="-1" aria-label="Evidence for this example">'
+        "<ul>" + "".join(links) + "</ul></nav>"
+    )
+
+
+def task_story(task, key):
+    parts = [task_blocks(task["blocks"], lead=True)]
+    if task["sources"]:
+        parts.append(task_evidence(task["sources"], key))
+    exercise = task["exercise"]
+    if exercise:
+        parts.append(
+            '<details class="exercise"><summary>'
+            + escape(exercise["title"])
+            + "</summary>"
+            + task_blocks(exercise["blocks"])
+            + "</details>"
+        )
     implementation = task.get("implementation")
     if implementation:
         parts.append("<section><h2>How it works</h2>")
@@ -577,6 +614,19 @@ def walkthrough_article(guide, files, topics, selected):
     return "".join(parts), 200
 
 
+def starting_walkthrough(guide, topics, primary):
+    href = feature_href(primary)
+    label = escape(topics[primary])
+    task = guide["tasks"].get(primary)
+    if task and task["exercise"]:
+        return f'<h3><a href="{href}">{label}</a></h3>'
+    summary = topic_summary(guide, primary)
+    return (
+        f"<h3>{label}</h3><p>{summary}</p>"
+        f'<a class="start-link" href="{href}">Read the walkthrough <span aria-hidden="true">→</span></a>'
+    )
+
+
 def overview_article(guide, topics, primary):
     parts = [f"<h1>{escape(guide['name'])}</h1>"]
     if guide["about"]:
@@ -585,8 +635,8 @@ def overview_article(guide, topics, primary):
         parts.extend(
             [
                 '<section id="walkthroughs"><h2>Start here</h2><div class="starter">',
-                f"<h3>{escape(topics[primary])}</h3><p>{topic_summary(guide, primary)}</p>",
-                f'<a class="start-link" href="{feature_href(primary)}">Read the walkthrough <span aria-hidden="true">→</span></a></div></section>',
+                starting_walkthrough(guide, topics, primary),
+                "</div></section>",
             ]
         )
         if len(topics) > 1:
@@ -665,15 +715,20 @@ class Reader:
         status = 200
         heading = title(symbol) if symbol else Path(name).name
         revision = "unavailable"
+        back_link, evidence = self.walkthrough_context(feature)
+        cited = any(file == name and target == symbol for _, file, target in evidence)
         try:
             data = self.read(name)
             revision = hashlib.sha256(data).hexdigest()
             entries, source, narrative = read_document(
-                self.root, name, symbol, self.model, data
+                self.root, name, symbol, None if cited else self.model, data
             )
-            body = article(
-                name, entries, source, symbol, narrative, self.model, feature
-            )
+            if cited:
+                body = evidence_article(name, symbol, entries, source, feature)
+            else:
+                body = article(
+                    name, entries, source, symbol, narrative, self.model, feature
+                )
         except (ValueError, OSError, RecursionError) as error:
             status = 422
             body = (
@@ -681,8 +736,18 @@ class Reader:
                 f'<p class="lead">{escape(str(error))}</p><a href="{link(name, feature=feature)}">Open file overview</a>'
             )
 
-        label = guide_topics(self.project_guide()[0]).get(feature) if feature else None
-        return heading, source_return_link(feature, label) + body, revision, status
+        return heading, back_link + body, revision, status
+
+    def walkthrough_context(self, feature):
+        if not feature:
+            return source_return_link(None, None), []
+        guide, _ = self.project_guide()
+        task = guide["tasks"].get(feature)
+        if task and task["sources"]:
+            return source_return_link(
+                feature, "the example", "#walkthrough-evidence"
+            ), task["sources"]
+        return source_return_link(feature, guide_topics(guide).get(feature)), []
 
     def files_page(self):
         self.refresh_files()

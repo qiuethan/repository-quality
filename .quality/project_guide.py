@@ -256,16 +256,22 @@ def walkthrough_lines(markdown):
             yield ("code" if fence else "text"), line
 
 
+def task_heading(line):
+    heading = re.fullmatch(r'##\s+(?:<a name="([\w-]+)"></a>\s*)?(.+)', line)
+    if heading:
+        anchor, title = heading.groups()
+        slug = anchor or re.sub(r"[^\w]+", "-", title.lower()).strip("-")
+        return {"key": "task-" + slug, "title": title, "blocks": [("text", [])]}
+    return None
+
+
 def readme_sections(markdown):
     section = None
     for kind, line in walkthrough_lines(markdown):
         if kind == "text" and line.startswith("#"):
             if section:
                 yield section
-            heading = re.fullmatch(r"##\s+(.+)", line)
-            section = (
-                {"title": heading[1], "blocks": [("text", [])]} if heading else None
-            )
+            section = task_heading(line)
         elif section:
             if kind.endswith("-start"):
                 section["blocks"].append((kind.split("-")[0], []))
@@ -275,39 +281,79 @@ def readme_sections(markdown):
         yield section
 
 
+def prose_blocks(content):
+    for paragraph in re.split(r"\n\s*\n", content):
+        text = paragraph.strip()
+        summary = re.fullmatch(r"<details>\s*<summary>([^<>]+)</summary>", text)
+        if summary:
+            yield "summary", summary[1]
+        elif text == "</details>":
+            yield "end", ""
+        elif not text.startswith(("|", "<", "!")):
+            yield "text", text
+
+
 def walkthrough_blocks(section):
-    blocks = []
     for kind, lines in section["blocks"]:
         content = "\n".join(lines).strip()
         if not content:
             continue
         if kind == "code":
-            blocks.append((kind, content))
+            yield kind, content
         else:
-            blocks.extend(
-                (kind, paragraph.strip())
-                for paragraph in re.split(r"\n\s*\n", content)
-                if not paragraph.lstrip().startswith(("|", "<", "!"))
-            )
-    return blocks
+            yield from prose_blocks(content)
 
 
-def documented_tasks(markdown):
+def split_exercise(blocks):
+    markers = [
+        (i, kind) for i, (kind, _) in enumerate(blocks) if kind in {"summary", "end"}
+    ]
+    if len(markers) == 2:
+        start, end = markers
+        if start[1] == "summary" and end == (len(blocks) - 1, "end"):
+            i = start[0]
+            return blocks[:i], {"title": blocks[i][1], "blocks": blocks[i + 1 : -1]}
+    return [(kind, text) for kind, text in blocks if kind in {"text", "code"}], None
+
+
+def walkthrough_sources(blocks, inputs, files):
+    prose, sources = [], []
+    for kind, text in blocks:
+        reference = re.fullmatch(r'\[([^\]]+)\]\(([^\s)]+) "([\w.$]+)"\)', text)
+        if kind != "text" or not reference:
+            prose.append((kind, text))
+            continue
+        label, file, symbol = reference.groups()
+        file = Path(file).as_posix()
+        if file in files and symbol in file_declarations(inputs, file):
+            sources.append((label, file, symbol))
+    return prose, sources
+
+
+def documented_tasks(markdown, inputs, files):
     tasks = {}
     for section in readme_sections(markdown):
-        blocks = walkthrough_blocks(section)
+        blocks = list(walkthrough_blocks(section))
         if not any(kind == "code" for kind, _ in blocks):
             continue
-        intro = next((text for kind, text in blocks if kind == "text"), "")
-        if not intro:
-            continue
-        name = section["title"]
-        key = "task-" + re.sub(r"[^\w]+", "-", name.lower()).strip("-")
-        tasks[key] = {"title": name, "intro": intro, "blocks": blocks}
+        body, exercise = split_exercise(blocks)
+        body, sources = walkthrough_sources(body, inputs, files)
+        if exercise and not any(kind == "text" for kind, _ in body):
+            body.extend(exercise["blocks"])
+            exercise = None
+        intro = next((text for kind, text in body if kind == "text"), "")
+        if intro:
+            tasks[section["key"]] = {
+                "title": section["title"],
+                "intro": intro,
+                "blocks": body,
+                "exercise": exercise,
+                "sources": sources,
+            }
     return tasks
 
 
-def public_functions(inputs, file):
+def file_declarations(inputs, file):
     if file not in inputs.declarations:
         data = inputs.read(file)
         entries = []
@@ -316,12 +362,16 @@ def public_functions(inputs, file):
                 entries, _, _ = read_document(inputs.root, file, None, None, data)
             except (SyntaxError, ValueError, OSError, RecursionError):
                 pass
-        inputs.declarations[file] = {
-            e["name"]: e
-            for e in entries
-            if e["kind"] == "Function" and "." not in e["name"]
-        }
+        inputs.declarations[file] = {e["name"]: e for e in entries}
     return inputs.declarations[file]
+
+
+def public_functions(inputs, file):
+    return {
+        name: entry
+        for name, entry in file_declarations(inputs, file).items()
+        if entry["kind"] == "Function" and "." not in name
+    }
 
 
 def implementation_steps(inputs, files, feature):
@@ -401,7 +451,10 @@ def attach_task_handlers(inputs, tasks, files):
         "replay": ("replay", "replay_case"),
     }
     for task in tasks.values():
-        commands = "\n".join(text for kind, text in task["blocks"] if kind == "code")
+        blocks = task["blocks"]
+        if task["exercise"]:
+            blocks = blocks + task["exercise"]["blocks"]
+        commands = "\n".join(text for kind, text in blocks if kind == "code")
         command = re.search(r"(?:^|\s)\./quality (\w+)", commands)
         if not command or command[1] not in handlers:
             continue
@@ -438,7 +491,7 @@ def build_guide(root, files):
         policy is not None or bool(policy_error)
     )
     examples = {} if toolkit else application_features(inputs, files)
-    tasks = documented_tasks(markdown)
+    tasks = documented_tasks(markdown, inputs, set(files))
     if toolkit:
         attach_task_handlers(inputs, tasks, files)
     return {

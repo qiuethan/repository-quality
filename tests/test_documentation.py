@@ -47,7 +47,9 @@ def heading_anchors(page):
     for _, language, text in markdown_blocks(page):
         heading = re.match(r"^#{1,6}\s+(.+)", text) if language is None else None
         if heading:
-            slug = re.sub(r"[^\w -]", "", heading[1].lower()).replace(" ", "-")
+            anchors.update(re.findall(r'<a name="([\w-]+)"></a>', heading[1]))
+            title = re.sub(r'<a name="[\w-]+"></a>', "", heading[1]).strip()
+            slug = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
             anchor = slug
             index = 0
             while anchor in anchors:
@@ -62,7 +64,7 @@ def first_run_section():
     in_walkthrough = False
     for line, language, text in markdown_blocks(README):
         if language is None and text.startswith("## "):
-            in_walkthrough = text == "## Try this checkout"
+            in_walkthrough = '<a name="try-this-checkout"></a>' in text
         elif in_walkthrough:
             section.append((language, text))
     return section
@@ -75,7 +77,7 @@ def local_links(pages):
             if language is not None:
                 continue
             prose = re.sub(r"`[^`]+`", "", prose)
-            for match in re.finditer(r"\[[^\]]*\]\(([^)\s]+)\)", prose):
+            for match in re.finditer(r'\[[^\]]*\]\(([^)\s]+)(?: "[^"]*")?\)', prose):
                 links.append((page, line, match[1]))
 
     return links

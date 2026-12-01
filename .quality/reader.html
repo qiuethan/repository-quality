@@ -63,6 +63,10 @@ pre code { background: none; font: inherit; padding: 0; }
 .example-code { white-space: pre-wrap; margin: .8rem 0; }
 details { padding: .75rem 0; margin: 1.5rem 0; border-block: 1px solid var(--rule); }
 summary { cursor: pointer; font-weight: 600; }
+#walkthrough-evidence ul { list-style: none; margin: 1.1rem 0; padding: 0; }
+#walkthrough-evidence a { display: inline-block; padding-block: .3rem; }
+.exercise > p, .exercise > pre { margin-top: 1rem; }
+.back[href$="#walkthrough-evidence"] { position: sticky; top: 0; z-index: 1; background: var(--paper); padding: .55rem 0; }
 .file-map nav a { display: block; padding: .25rem 1em; }
 .file-map nav a[aria-current] { font-weight: bold; }
 .source-line { display: block; min-width: max-content; }
@@ -116,6 +120,19 @@ function showLine() {
 window.addEventListener('hashchange', showLine);
 document.querySelectorAll('.citation').forEach(a => a.onclick = () => {document.querySelector('#source').open = true;});
 const state = history.state || {};
+const exercise = document.querySelector('details.exercise');
+if (exercise) {
+  const key = 'exercise:' + location.pathname + location.search;
+  try {
+    exercise.open = sessionStorage.getItem(key) === 'open';
+    window.addEventListener('pagehide', () => {
+      if (exercise.open) sessionStorage.setItem(key, 'open');
+      else sessionStorage.removeItem(key);
+    });
+  } catch {
+    // The disclosure still works when browser storage is unavailable.
+  }
+}
 if (state.sourceOpen && document.querySelector('#source')) document.querySelector('#source').open = true;
 showLine();
 if (body.dataset.revision) {

@@ -4,9 +4,17 @@ Repository Quality gives a project one command to answer “Is this change ready
 
 Projects can supply checks in their own languages and tools. [Portability requirements](AGENTS.md#portability-requirement)
 
-## Try this checkout
+## <a name="try-this-checkout"></a>See how a missing changelog fails verification
 
-Suppose a release needs a changelog. The tests can all pass while the changelog is missing. Here’s how to make that requirement visible, using only Python 3.9 or newer.
+The tests can pass while a release check fails. In this example, the release check requires a nonempty `CHANGELOG.md`. A missing or empty file fails. Adding a release note makes the check pass. A reviewer still decides whether the note explains the change.
+
+[See the rule that checks the file](.quality/checks.py "artifact")
+
+[See the test that reproduces the failure](tests/test_documentation.py "DocumentationTests.test_readme_walkthrough_fails_then_recovers")
+
+<details><summary>Try it yourself</summary>
+
+You’ll need Python 3.9 or newer.
 
 From the root of your `repository-quality` checkout, create an empty folder named `quality-demo`. Save this as `quality-demo/quality.json`.
 
@@ -34,7 +42,9 @@ Running release-notes …
 Verification failed.
 ```
 
-Write one release note in `quality-demo/CHANGELOG.md` and run the same command again. Look for `1/1 required checks passed.` and the final line `Verification passed.` This rule checks that the file contains something. A reviewer still needs to decide whether the note explains the change.
+Write one release note in `quality-demo/CHANGELOG.md` and run the same command again. Look for `1/1 required checks passed.` and the final line `Verification passed.`
+
+</details>
 
 ## Adopt it in a repository
 

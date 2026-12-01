@@ -191,7 +191,7 @@ In disposable checkouts, the ML seed policy rejected a missing checkpoint while 
 
 ## Browse live source
 
-Run `./quality docs` to open the project overview. Choose **Read the walkthrough** for the starting example, or pick another feature under **More walkthroughs**. Each walkthrough links to the next one. If you follow a link into the implementation, the back link returns to that walkthrough. **Source files** opens the searchable file list. To start at one declaration, supply its file and symbol.
+Run `./quality docs` to open the project overview. Choose the starting example or pick a feature under **More walkthroughs**. In this checkout, **See how a missing changelog fails verification** explains the outcome and links to the rule and its test. Expand **Try it yourself** to run the example. Each walkthrough links to the next one. If you follow a link into the implementation, the back link returns to that walkthrough. **Source files** opens the searchable file list. To start at one declaration, supply its file and symbol.
 
 ```sh
 ./quality docs .quality/checks.py --symbol unique_keys
