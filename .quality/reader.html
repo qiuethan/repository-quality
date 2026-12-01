@@ -37,7 +37,7 @@ a, summary { color: var(--accent); text-underline-offset: .2em; }
 #sync.off { color: #864700; }
 main { max-width: 51rem; padding: clamp(2rem, 6vw, 4.5rem) 1.3rem 5rem; margin: auto; overflow-wrap: anywhere; }
 h1, h2, h3, p { margin: 0; }
-h1, h2, .starter h3 { font-family: var(--serif); font-weight: 500; text-wrap: balance; }
+h1, h2 { font-family: var(--serif); font-weight: 500; text-wrap: balance; }
 h1 { font-size: clamp(2.4rem, 5vw, 3.7rem); line-height: 1.09; letter-spacing: -.035em; margin-bottom: 1rem; }
 h2 { font-size: 1.7rem; line-height: 1.25; margin-bottom: .8rem; }
 h3 { font-size: 1.07rem; line-height: 1.4; margin-bottom: .4rem; }
@@ -48,15 +48,41 @@ main p + p, .walkthrough > p, .walkthrough > pre { margin-top: 1rem; }
 .breadcrumb { font-family: var(--mono); }
 .back { display: inline-block; margin-bottom: 1.3rem; font-size: .9rem; }
 .back::before { content: "← " / ""; }
-.starter { background: var(--tint); padding: clamp(1.2rem, 3vw, 1.8rem); border-left: 3px solid var(--accent); }
-.starter h3 { font-size: 1.7rem; }
-.start-link { display: inline-block; background: var(--accent); color: white; border-radius: 4px; padding: .55rem .95rem; text-decoration: none; margin-top: 1rem; }
-.topics, .files { list-style: none; padding: 0; margin: 0; }
-.topics li, .files li { border-bottom: 1px solid var(--rule); padding: .85rem 0; }
-.topics li:last-child { border: 0; }
-.topics a, .contents strong { font-weight: 650; }
-.topics p, .contents p { font-size: .94rem; color: var(--muted); }
-.continue a { font-weight: 600; }
+#walkthroughs { margin-top: 2rem; }
+.map-links { list-style: none; padding: 0 0 0 1.4rem; margin: 0; }
+.map-links li { position: relative; padding: .3rem 0 .3rem 1.5rem; }
+.map-links li::before, .map-links li::after {
+  content: ""; position: absolute; left: 0; width: 1.2rem; border-left: 2px solid #809788;
+}
+.map-links li::before { top: 0; height: 50%; border-bottom: 2px solid #809788; }
+.map-links li:not(:last-child)::after { top: 50%; bottom: 0; }
+.map-links a { display: inline-block; padding: .55rem 1rem; border: 1px solid #a3b5a6;
+  border-radius: .4rem; background: var(--tint); font-weight: 600; text-decoration: none; }
+.map-links a:hover { background: #dce8dc; text-decoration: underline; }
+#walkthroughs details { border: 0; margin: .2rem 0 0 1.4rem; }
+#walkthroughs summary { width: fit-content; padding: .5rem 0; }
+.files { list-style: none; padding: 0; margin: 0; }
+.files li { border-bottom: 1px solid var(--rule); padding: .85rem 0; }
+.contents strong { font-weight: 650; }
+.contents p { font-size: .94rem; color: var(--muted); }
+.decision { margin: 1.6rem 0; max-width: 38rem; }
+.condition { margin: auto; width: fit-content; text-align: center; border: 1px solid #819889;
+  border-radius: .4rem; padding: .65rem 1rem; background: var(--tint); font-weight: 650; }
+.branches { display: flex; list-style: none; margin: 0; padding: 1.2rem 0 0; position: relative; }
+.branches::before, .branches li::before { content: ""; position: absolute; height: .6rem; border-left: 2px solid #809788; }
+.branches::before { top: 0; left: 50%; }
+.branches li { flex: 1; position: relative; padding: .25rem .7rem; text-align: center; }
+.branches li::before { top: -.6rem; left: 50%; }
+.branches li::after { content: ""; position: absolute; top: -.6rem; width: 50%; border-top: 2px solid #809788; }
+.branches li:first-child::after { right: 0; }
+.branches li:last-child::after { left: 0; }
+.branches strong { color: var(--accent); }
+.flow li { margin: 1rem 0; }
+.step-code { font-size: .88rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.recording label { margin-top: 1rem; }
+#run-checks li { padding: .3rem .5rem; }
+#run-checks .attention { background: #faeadb; }
 code { background: #edf0ea; border-radius: .2rem; padding: .08em .28em; font: .85em/1.5 var(--mono); }
 pre { font: .83rem/1.65 var(--mono); background: #f0f1ec; padding: .9rem; overflow: auto; tab-size: 4; }
 pre code { background: none; font: inherit; padding: 0; }
@@ -112,6 +138,11 @@ if (filter) filter.oninput = () => {
   document.querySelector('#empty').hidden = any;
 };
 function showLine() {
+  if (location.hash === '#source') {
+    const source = document.querySelector('#source');
+    if (source) source.open = true;
+    return;
+  }
   if (!/^#L\d+$/.test(location.hash)) return;
   const source = document.querySelector('#source');
   const line = document.getElementById(location.hash.slice(1));
@@ -119,6 +150,37 @@ function showLine() {
 }
 window.addEventListener('hashchange', showLine);
 document.querySelectorAll('.citation').forEach(a => a.onclick = () => {document.querySelector('#source').open = true;});
+const reportInput = document.querySelector('#report');
+if (reportInput) reportInput.addEventListener('change', async () => {
+  const status = document.querySelector('#report-status');
+  const list = document.querySelector('#run-checks');
+  const file = reportInput.files[0];
+  list.replaceChildren();
+  status.textContent = '';
+  if (!file) return;
+  try {
+    const report = JSON.parse(await file.text());
+    if (file !== reportInput.files[0]) return;
+    if (report.phase !== 'verify' || report.provenance?.policy_sha256 !== reportInput.dataset.policy)
+      throw Error('Choose a verify report made with the current project rules.');
+    const checks = [...document.querySelectorAll('#configured-checks li')];
+    if (!Array.isArray(report.checks) || checks.length !== report.checks.length ||
+        !['passed', 'failed', 'error'].includes(report.status)) throw Error();
+    const outcomes = report.checks.map((check, index) => {
+      if (check.id !== checks[index].textContent ||
+          !['passed', 'failed', 'warning', 'error'].includes(check.status)) throw Error();
+      const row = document.createElement('li');
+      row.textContent = check.id + ' — ' + check.status;
+      if (check.status !== 'passed') row.className = 'attention';
+      return row;
+    });
+    list.replaceChildren(...outcomes);
+    status.textContent = 'Recorded result: ' + report.status + '.';
+  } catch (error) {
+    if (file === reportInput.files[0])
+      status.textContent = error.message.startsWith('Choose a verify') ? error.message : 'Could not read this verification report.';
+  }
+});
 const state = history.state || {};
 const exercise = document.querySelector('details.exercise');
 if (exercise) {

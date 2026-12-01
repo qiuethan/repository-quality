@@ -348,63 +348,94 @@ def first_check_action(first):
     return action
 
 
-def verification_references(files):
-    return [
-        (p, sym, label)
-        for p, sym, label in (
-            (".quality/runner.py", "verify", "How results are combined"),
-            (".quality/checks.py", "command", "How a command is checked"),
+def decision_html(question, yes, no):
+    return (
+        '<div class="decision"><p class="condition">' + inline(question) + "</p>"
+        '<ul class="branches">'
+        + "".join(
+            f"<li><strong>{label}</strong><p>{inline(result)}</p></li>"
+            for label, result in (("Yes", yes), ("No", no))
         )
-        if p in files
-    ]
-
-
-def verification_story(policy, files):
-    checks = policy["checks"]
-    required = [c for c in checks if c.get("mode") != "review"]
-    action = first_check_action(checks[0])
-    parts = [
-        '<section class="story"><h2>What happens</h2>',
-        "<p>Suppose you have finished an edit and want to know whether it is ready to submit.</p>",
-        '<ol class="journey"><li><strong>Read the project’s rules</strong><p>',
-        inline(
-            f"The verifier reads `quality.json`. This project asks for {checks_label(checks, required)}."
-        ),
-        "</p></li><li><strong>Run the checks in order</strong><p>",
-        inline(action),
-        " The verifier records each result and continues through the list.</p></li>",
-        (
-            "<li><strong>Decide whether the change is ready</strong><p>The report names any failed checks. "
-            "A blocking failure stops the change from passing. The report lists advisory warnings and any incomplete evidence.</p></li></ol>"
-        ),
-    ]
-    example = next((c for c in required if c["kind"] == "command"), None)
-    if example:
-        parts.extend(
-            [
-                '<div class="case"><h3>If a check fails</h3><p>',
-                inline(
-                    f"Suppose `{example['id']}` exits with an error. Even if the other checks pass, verification fails. The report includes the command’s output so you can investigate and run it again."
-                ),
-                "</p></div>",
-            ]
-        )
-    refs = verification_references(files)
-    parts.append(
-        "<details><summary>Checks in this project</summary><ul>"
-        + "".join("<li><code>" + escape(c["id"]) + "</code></li>" for c in checks)
-        + "</ul></details>"
+        + "</ul></div>"
     )
-    if refs:
-        parts.append(
-            '<p class="references">'
-            + " · ".join(
-                f'<a href="{link(p, sym, "verification")}">{label}</a>'
-                for p, sym, label in refs
-            )
-            + "</p>"
+
+
+def file_rule_diagram(rule):
+    yes = "Pass this check."
+    if "sha256" in rule:
+        yes = "Compare the file’s contents with the required SHA-256 digest."
+    return decision_html(
+        f"Does `{rule['path']}` exist as a file and contain data?",
+        yes,
+        "Fail this check and name the missing or empty file.",
+    )
+
+
+def step_source(sources, symbol, key):
+    if symbol not in sources:
+        return ""
+    href = link(".quality/runner.py", symbol, key)
+    return f' <a class="step-code" href="{href}#source">Show code<span class="sr-only"> for {escape(title(symbol))}</span></a>'
+
+
+def recorded_checks(digest):
+    return (
+        '<details class="recording"><summary>See a recorded run</summary>'
+        '<label for="report">Open a JSON report from this project’s verify command</label>'
+        f'<input id="report" type="file" accept=".json,application/json" data-policy="{digest}">'
+        '<p id="report-status" role="status"></p><ol id="run-checks"></ol></details>'
+    )
+
+
+def verification_steps(guide):
+    checks = guide["policy"]["checks"]
+    required = [c for c in checks if c.get("mode") != "review"]
+    steps = (
+        (
+            "Read the project’s rules",
+            f"This project has {checks_label(checks, required)} in `quality.json`.",
+            "validate",
+        ),
+        ("Run the checks", first_check_action(checks[0]), "run_check"),
+        (
+            "Review the results",
+            "Each check reports its outcome. A blocking failure makes verification fail.",
+            "checks_passed",
+        ),
+    )
+    return "".join(
+        f"<li><strong>{label}</strong><p>{inline(detail)}</p>"
+        + step_source(guide["verification_sources"], symbol, "verification")
+        + "</li>"
+        for label, detail, symbol in steps
+    )
+
+
+def verification_story(guide):
+    checks = guide["policy"]["checks"]
+    rules = "".join("<li>" + escape(c["id"]) + "</li>" for c in checks)
+    examples = {
+        key: task["title"] for key, task in guide["tasks"].items() if task["file_rule"]
+    }
+    if examples:
+        example_links = "<h2>Follow an example</h2>" + map_links(examples, examples)
+    else:
+        example_links = ""
+    return (
+        '<ol class="journey flow">'
+        + verification_steps(guide)
+        + "</ol>"
+        + (
+            file_rule_diagram(checks[0])
+            if len(checks) == 1 and checks[0]["kind"] == "artifact"
+            else ""
         )
-    return "".join(parts) + "</section>"
+        + example_links
+        + '<details><summary>Checks in this project</summary><ul id="configured-checks">'
+        + rules
+        + "</ul></details>"
+        + recorded_checks(guide["policy_digest"])
+    )
 
 
 def examples_table(rows):
@@ -428,7 +459,7 @@ def implementation_steps_html(feature, key):
     for target, entry in feature["steps"]:
         description = synopsis(entry, behavior(entry), [])
         parts.append(
-            f'<li><strong><a href="{link(target, entry["name"], key)}">{escape(title(entry["name"]))}</a></strong>'
+            f'<li><strong><a href="{link(target, entry["name"], key)}#source">{escape(title(entry["name"]))}</a></strong>'
             f"<p>{inline(description)}</p></li>"
         )
     parts.append("</ol></section>")
@@ -460,22 +491,41 @@ def feature_outcomes(feature, facts, summary):
     return "".join(parts)
 
 
+def function_decision(item):
+    steps = item["steps"]
+    if [depth for _, depth, _ in steps] == [0, 1, 0, 1] and steps[2][2] == "Otherwise":
+        steps = [steps[0], steps[1], steps[3]]
+    elif [depth for _, depth, _ in steps] != [0, 1, 0]:
+        return ""
+    condition, yes, no = (text for _, _, text in steps)
+    if condition.startswith("If ") and all(t.startswith("Return ") for t in (yes, no)):
+        return decision_html("Is it true that " + condition[3:] + "?", yes, no)
+    return ""
+
+
 def feature_story(feature, key):
     item = feature["item"]
     parts = []
     facts = behavior(item)
-    summary = synopsis(item, facts, [])
+    diagram = function_decision(item)
+    summary = (
+        item.get("doc", "").partition("\n\n")[0]
+        if diagram
+        else synopsis(item, facts, [])
+    )
     if summary:
         parts.append('<p class="lead">' + inline(summary) + "</p>")
     rows = feature["rows"]
+    parts.append(diagram)
     parts.append(examples_table(rows))
     if feature["steps"]:
         parts.append(implementation_steps_html(feature, key))
-    parts.append(feature_outcomes(feature, facts, summary))
+    if not diagram:
+        parts.append(feature_outcomes(feature, facts, summary))
     if len(item.get("doc", "").split("\n\n", 1)) == 2:
         parts.append(paragraphs(item["doc"].split("\n\n", 1)[1]))
     refs = [
-        f'<a href="{link(feature["file"], item["name"], key)}">Read the implementation</a>'
+        f'<a href="{link(feature["file"], item["name"], key)}#source">Show code</a>'
     ]
     if rows:
         refs.append(
@@ -526,7 +576,15 @@ def task_evidence(sources, key):
 
 
 def task_story(task, key):
-    parts = [task_blocks(task["blocks"], lead=True)]
+    body = task["blocks"]
+    if task["file_rule"]:
+        parts = [
+            task_blocks(body[:1], lead=True),
+            file_rule_diagram(task["file_rule"]),
+            task_blocks(body[1:]),
+        ]
+    else:
+        parts = [task_blocks(body, lead=True)]
     if task["sources"]:
         parts.append(task_evidence(task["sources"], key))
     exercise = task["exercise"]
@@ -554,101 +612,69 @@ def guide_topics(guide):
     for key, feature in guide["examples"].items():
         topics[key] = title(feature["item"]["name"])
     if guide["policy"]:
-        topics["verification"] = "Verify a change"
+        topics["verification"] = "Check a change"
     return topics
 
 
-def topic_summary(guide, key):
-    if key in guide["tasks"]:
-        return inline(task_prose(guide["tasks"][key]["intro"]))
-    if key == "verification":
-        return "Follow a change from the project’s required checks to its final pass or failure."
-    feature = guide["examples"][key]
-    if feature["rows"]:
-        row = feature["rows"][0]
-        return f"The test calls <code>{escape(row['call'])}</code> and expects <code>{escape(row['expected'])}</code>."
-    item = feature["item"]
-    return inline(synopsis(item, behavior(item), []))
-
-
-def guide_article(guide, files, selected):
+def guide_article(guide, selected):
     topics = guide_topics(guide)
-    first_tested = next(
-        (key for key, feature in guide["examples"].items() if feature["rows"]), None
-    )
-    primary = first_tested or next(iter(topics), None)
-    if primary:
-        topics = {primary: topics[primary], **topics}
     if selected:
-        return walkthrough_article(guide, files, topics, selected)
-    return overview_article(guide, topics, primary)
+        return walkthrough_article(guide, topics, selected)
+    tested = [k for k, item in guide["examples"].items() if item["rows"]]
+    backed = [key for key, task in guide["tasks"].items() if "implementation" in task]
+    first = (
+        ["verification", *backed] if guide["toolkit"] and guide["policy"] else tested
+    )
+    ordered = dict.fromkeys([*first, *topics])
+    return overview_article(guide, topics, list(ordered))
 
 
-def walkthrough_article(guide, files, topics, selected):
+def walkthrough_article(guide, topics, selected):
     if selected not in topics:
         return (
             "<h1>Feature unavailable</h1><p>This walkthrough is no longer available.</p>",
             404,
         )
     parts = [
-        '<a class="back" href="?#walkthroughs">All walkthroughs</a>',
+        '<a class="back" href="?#walkthroughs">Feature map</a>',
         f"<h1>{escape(topics[selected])}</h1>",
     ]
     if selected == "verification":
-        parts.append(verification_story(guide["policy"], files))
+        parts.append(verification_story(guide))
     elif selected in guide["tasks"]:
         parts.append(task_story(guide["tasks"][selected], selected))
     else:
         parts.append(feature_story(guide["examples"][selected], selected))
-    keys = list(topics)
-    next_index = keys.index(selected) + 1
-    if next_index < len(keys):
-        key = keys[next_index]
-        parts.append(
-            f'<footer class="continue"><a href="{feature_href(key)}">Next walkthrough · {escape(topics[key])} <span aria-hidden="true">→</span></a></footer>'
-        )
-    else:
-        parts.append(
-            '<footer class="continue"><a href="?#walkthroughs">Return to all walkthroughs</a></footer>'
-        )
     return "".join(parts), 200
 
 
-def starting_walkthrough(guide, topics, primary):
-    href = feature_href(primary)
-    label = escape(topics[primary])
-    task = guide["tasks"].get(primary)
-    summary = topic_summary(guide, primary)
-    if task and task["exercise"]:
-        return f'<h3><a href="{href}">{label}</a></h3><p>{summary}</p>'
+def map_links(topics, keys):
     return (
-        f"<h3>{label}</h3><p>{summary}</p>"
-        f'<a class="start-link" href="{href}">Read the walkthrough <span aria-hidden="true">→</span></a>'
+        '<ul class="map-links">'
+        + "".join(
+            f'<li><a href="{feature_href(key)}">{escape(topics[key])}</a></li>'
+            for key in keys
+        )
+        + "</ul>"
     )
 
 
-def overview_article(guide, topics, primary):
+def overview_article(guide, topics, ordered):
     parts = [f"<h1>{escape(guide['name'])}</h1>"]
     if guide["about"]:
         parts.append('<p class="lead">' + inline(guide["about"]) + "</p>")
-    if primary:
-        task = guide["tasks"].get(primary)
-        heading = "Example" if task and task["exercise"] else "Start here"
-        parts.extend(
-            [
-                f'<section id="walkthroughs"><h2>{heading}</h2><div class="starter">',
-                starting_walkthrough(guide, topics, primary),
-                "</div></section>",
-            ]
+    if ordered:
+        parts.append(
+            '<nav id="walkthroughs" aria-labelledby="map-title"><h2 id="map-title">Feature map</h2>'
         )
-        if len(topics) > 1:
-            parts.append('<section><h2>More walkthroughs</h2><ul class="topics">')
-            for key, label in topics.items():
-                if key != primary:
-                    parts.append(
-                        f'<li><a href="{feature_href(key)}">{escape(label)}</a><p>{topic_summary(guide, key)}</p></li>'
-                    )
-            parts.append("</ul></section>")
+        parts.append(map_links(topics, ordered[:3]))
+        if len(ordered) > 3:
+            parts.append(
+                "<details><summary>More features</summary>"
+                + map_links(topics, ordered[3:])
+                + "</details>"
+            )
+        parts.append("</nav>")
     else:
         parts.append(
             '<p>No walkthroughs were found. <a href="?view=files">Browse source files</a></p>'
@@ -767,11 +793,11 @@ class Reader:
     def walkthrough_page(self, feature):
         guide, revision = self.project_guide()
         heading = guide["name"]
-        body, status = guide_article(guide, self.files, feature)
+        body, status = guide_article(guide, feature)
         if feature:
             heading = guide_topics(guide).get(feature, "Feature unavailable")
         if status == 404:
-            body += '<p><a href="?#walkthroughs">All walkthroughs</a></p>'
+            body += '<p><a href="?#walkthroughs">Feature map</a></p>'
         return heading, body, revision, status
 
     def page(self, name, symbol, view=None, feature=None):

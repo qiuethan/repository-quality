@@ -330,6 +330,26 @@ def walkthrough_sources(blocks, inputs, files):
     return prose, sources
 
 
+def example_file_rule(blocks, inputs, sources):
+    """Recognize the same single-file policy that the verifier would accept."""
+    from runner import validate
+
+    if (".quality/checks.py", "artifact") not in {
+        (file, symbol) for _, file, symbol in sources
+    }:
+        return None
+    for kind, text in blocks:
+        if kind != "code" or not text.lstrip().startswith("{"):
+            continue
+        try:
+            checks = validate(text, inputs.root)["checks"]
+        except (ValueError, TypeError, OSError):
+            continue
+        if len(checks) == 1 and checks[0]["kind"] == "artifact":
+            return checks[0]
+    return None
+
+
 def documented_tasks(markdown, inputs, files):
     tasks = {}
     for section in readme_sections(markdown):
@@ -349,6 +369,7 @@ def documented_tasks(markdown, inputs, files):
                 "blocks": body,
                 "exercise": exercise,
                 "sources": sources,
+                "file_rule": example_file_rule(blocks, inputs, sources),
             }
     return tasks
 
@@ -401,6 +422,7 @@ def implementation_steps(inputs, files, feature):
 def project_policy(inputs, root):
     policy = None
     policy_error = ""
+    digest = ""
     if (
         inputs.read("quality") is not None
         and (raw := inputs.read("quality.json")) is not None
@@ -409,9 +431,10 @@ def project_policy(inputs, root):
 
         try:
             policy = validate(raw.decode(), root)
+            digest = hashlib.sha256(raw).hexdigest()
         except (TypeError, ValueError, OSError) as error:
             policy_error = str(error)
-    return policy, policy_error
+    return policy, policy_error, digest
 
 
 def include_public_functions(inputs, application, examples):
@@ -485,7 +508,7 @@ def project_identity(root, inputs):
 def build_guide(root, files):
     inputs = Inputs(root, files)
     name, about, markdown = project_identity(root, inputs)
-    policy, policy_error = project_policy(inputs, root)
+    policy, policy_error, policy_digest = project_policy(inputs, root)
     # The verifier's own guide should survive edits to its introductory prose.
     verifier_checkout = (
         ".quality/runner.py" in files and "scripts/build_release.py" in files
@@ -497,12 +520,16 @@ def build_guide(root, files):
     tasks = documented_tasks(markdown, inputs, set(files))
     if toolkit:
         attach_task_handlers(inputs, tasks, files)
+    runner = ".quality/runner.py"
+    sources = file_declarations(inputs, runner) if policy and runner in files else {}
     return {
+        "verification_sources": sources.keys(),
         "name": str(name),
         "about": str(about),
         "examples": examples,
         "tasks": tasks,
         "policy": policy,
         "policy_error": policy_error,
+        "policy_digest": policy_digest,
         "toolkit": toolkit,
     }, inputs.stamps

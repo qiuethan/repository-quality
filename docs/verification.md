@@ -191,7 +191,9 @@ In disposable checkouts, the ML seed policy rejected a missing checkpoint while 
 
 ## Browse live source
 
-Run `./quality docs` to open the project overview. Choose the starting example or pick a feature under **More walkthroughs**. In this checkout, the overview explains **Why the release notes check failed**. Open the example to see the rule and its test. Expand **Try it yourself** to run the example. Each walkthrough links to the next one. If you follow a link into the implementation, the back link returns to that walkthrough. **Source files** opens the searchable file list. To start at one declaration, supply its file and symbol.
+Run `./quality docs` to open the feature map. Choose a feature to see how it works. In this checkout, **Check a change** follows the verifier from project rules to results. **Why the release notes check failed** shows how the rule decides whether a file passes, with links to the implementation and its test. **More features** expands the map, and **Source files** lets you search by filename.
+
+If you already have the JSON output of a verify run, open **See a recorded run** under **Check a change** to see which checks passed and which need attention. The browser reads the report locally and matches it to the current policy. To start at one declaration, supply its file and symbol.
 
 ```sh
 ./quality docs .quality/checks.py --symbol unique_keys

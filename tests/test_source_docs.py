@@ -136,9 +136,9 @@ def shipping(total):
         for fragment in (
             "Parcel desk",
             "Calculate parcel charges.",
-            "quote(20)",
-            "Read the walkthrough",
-            "cancel",
+            "Feature map",
+            "Checkout",
+            "Cancel",
         ):
             self.assertIn(fragment, page)
         key = "cart.py#checkout"
@@ -156,6 +156,33 @@ def shipping(total):
         self.assertNotEqual(before, reader.revision(None))
         self.assertIn("is at least 80", reader.page(None, None, feature=key)[1])
         self.assertEqual(reader.page(None, None, feature="missing")[0], 404)
+
+    def test_decision_map_follows_edits_to_a_function_and_keeps_other_paths_readable(
+        self,
+    ):
+        source = self.repo / "parcel.py"
+        source.write_text(
+            "def shipping(total):\n    if total >= 50:\n        return 0\n    else:\n        return 5\n"
+        )
+        reader = Reader(self.repo)
+
+        def page():
+            return (
+                reader.page(None, None, feature="parcel.py#shipping")[1]
+                .split("<main")[1]
+                .split("</main>")[0]
+            )
+
+        self.assertIn('class="branches"', page())
+        self.assertIn("is at least 50?", page())
+        source.write_text(
+            "def shipping(total):\n    if total >= 80:\n        return 0\n    return 9\n"
+        )
+        self.assertIn("is at least 80?", page())
+        self.assertIn("Return 9.", page())
+        source.write_text("def shipping(total): return total + 3\n")
+        self.assertNotIn('class="branches"', page())
+        self.assertIn("total + 3", page())
 
     def test_readme_workflow_and_real_policy(self):
         (self.repo / "quality").write_text("launcher")
@@ -175,7 +202,7 @@ def shipping(total):
         )
         reader = Reader(self.repo)
         page = reader.page(None, None)[1]
-        self.assertIn("Verify a change", page)
+        self.assertIn("Check a change", page)
         self.assertEqual(page.count('href="?feature=task-deploy-a-preview"'), 1)
         verification = reader.page(None, None, feature="verification")[1]
         self.assertIn("1 required check", verification)
@@ -191,7 +218,7 @@ def shipping(total):
             feature.index("The preview displays the result."),
             feature.index("Preview ready"),
         )
-        self.assertIn("Next walkthrough", feature)
+        self.assertIn('href="?#walkthroughs">Feature map', feature)
         (self.repo / "quality.json").write_text("{")
         self.assertIn("Verification setup", reader.page(None, None)[1])
 
@@ -214,6 +241,36 @@ def shipping(total):
         self.assertEqual(status, 200)
         self.assertIn("Select a parcel.", page)
         self.assertIn("ship-parcel", page)
+
+    def test_file_rule_diagram_tracks_policy_example_and_omits_ambiguous_checks(self):
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        source = self.repo / ".quality/checks.py"
+        source.parent.mkdir()
+        source.write_text("def artifact(check, root): pass\n")
+        readme = self.repo / "README.md"
+        reader = Reader(self.repo)
+        policy = {
+            "version": 1,
+            "checks": [{"id": "notes", "kind": "artifact", "path": "NOTES.md"}],
+        }
+
+        def change_example():
+            readme.write_text(
+                '# Tool\n\n## Check a file\n\nTry the file rule.\n\n[See the rule](.quality/checks.py "artifact")\n\n'
+                + "```json\n"
+                + json.dumps(policy)
+                + "\n```\n"
+            )
+            return reader.page(None, None, feature="task-check-a-file")[1]
+
+        self.assertIn("Does <code>NOTES.md</code>", change_example())
+        policy["checks"][0].update(path="release.txt", sha256="a" * 64)
+        self.assertIn("Does <code>release.txt</code>", change_example())
+        self.assertIn("required SHA-256 digest", change_example())
+        policy["checks"].append(
+            {"id": "other", "kind": "artifact", "path": "README.md"}
+        )
+        self.assertNotIn('class="decision"', change_example())
 
     def test_walkthrough_evidence_tracks_its_named_declaration(self):
         (self.repo / "README.md").write_text(

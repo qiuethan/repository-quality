@@ -71,7 +71,7 @@ The report pairs your local edits with the checks that cover them. If a check fa
 
 ## Read documentation from live source
 
-Open the project guide in your browser and choose a feature to follow it through the code.
+Open the feature map in your browser. Pick a feature to see how it works and follow a step to its source.
 
 ```sh
 ./quality docs
