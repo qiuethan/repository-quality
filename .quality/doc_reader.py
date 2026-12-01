@@ -415,13 +415,6 @@ def verification_steps(guide):
 def verification_story(guide):
     checks = guide["policy"]["checks"]
     rules = "".join("<li>" + escape(c["id"]) + "</li>" for c in checks)
-    examples = {
-        key: task["title"] for key, task in guide["tasks"].items() if task["file_rule"]
-    }
-    if examples:
-        example_links = "<h2>Follow an example</h2>" + map_links(examples, examples)
-    else:
-        example_links = ""
     return (
         '<ol class="journey flow">'
         + verification_steps(guide)
@@ -431,11 +424,11 @@ def verification_story(guide):
             if len(checks) == 1 and checks[0]["kind"] == "artifact"
             else ""
         )
-        + example_links
         + '<details><summary>Checks in this project</summary><ul id="configured-checks">'
         + rules
         + "</ul></details>"
         + recorded_checks(guide["policy_digest"])
+        + embedded_examples(guide, "verification")
     )
 
 
@@ -518,13 +511,13 @@ def feature_story(feature, key):
         parts.append('<p class="lead">' + inline(summary) + "</p>")
     rows = feature["rows"]
     parts.append(diagram)
-    parts.append(examples_table(rows))
     if feature["steps"]:
         parts.append(implementation_steps_html(feature, key))
     if not diagram:
         parts.append(feature_outcomes(feature, facts, summary))
     if len(item.get("doc", "").split("\n\n", 1)) == 2:
         parts.append(paragraphs(item["doc"].split("\n\n", 1)[1]))
+    parts.append(examples_table(rows))
     refs = [
         f'<a href="{link(feature["file"], item["name"], key)}#source">Show code</a>'
     ]
@@ -576,16 +569,19 @@ def task_evidence(sources, key):
     )
 
 
-def task_story(task, key):
+def task_explanation(task):
     body = task["blocks"]
     if task["file_rule"]:
-        parts = [
-            task_blocks(body[:1], lead=True),
-            file_rule_diagram(task["file_rule"]),
-            task_blocks(body[1:]),
-        ]
-    else:
-        parts = [task_blocks(body, lead=True)]
+        return (
+            task_blocks(body[:1], lead=True)
+            + file_rule_diagram(task["file_rule"])
+            + task_blocks(body[1:])
+        )
+    return task_blocks(body, lead=True)
+
+
+def task_story(task, key):
+    parts = [task_explanation(task)]
     if task["sources"]:
         parts.append(task_evidence(task["sources"], key))
     exercise = task["exercise"]
@@ -608,6 +604,31 @@ def task_story(task, key):
     return '<div class="walkthrough">' + "".join(parts) + "</div>"
 
 
+def example_parents(guide):
+    """A documented file-rule example belongs to verification when the project has a policy."""
+    return {
+        key: "verification" if task["file_rule"] and guide["policy"] else None
+        for key, task in guide["tasks"].items()
+        if task["file_rule"] or (task["exercise"] and not task.get("implementation"))
+    }
+
+
+def embedded_examples(guide, parent):
+    items = []
+    for key, owner in example_parents(guide).items():
+        if owner != parent:
+            continue
+        task = guide["tasks"][key]
+        items.append(
+            f'<details class="worked-example"><summary>{escape(task["title"])}</summary>'
+            + task_explanation(task)
+            + f'<p><a href="{feature_href(key)}">Open full example</a></p></details>'
+        )
+    if not items:
+        return ""
+    return "<section><h2>Worked examples</h2>" + "".join(items) + "</section>"
+
+
 def guide_topics(guide):
     topics = {key: item["title"] for key, item in guide["tasks"].items()}
     for key, feature in guide["examples"].items():
@@ -627,7 +648,10 @@ def guide_article(guide, selected):
         ["verification", *backed] if guide["toolkit"] and guide["policy"] else tested
     )
     ordered = dict.fromkeys([*first, *topics])
-    return overview_article(guide, topics, list(ordered))
+    examples = example_parents(guide)
+    return overview_article(
+        guide, topics, [key for key in ordered if key not in examples]
+    )
 
 
 def walkthrough_article(guide, topics, selected):
@@ -636,8 +660,9 @@ def walkthrough_article(guide, topics, selected):
             "<h1>Feature unavailable</h1><p>This walkthrough is no longer available.</p>",
             404,
         )
+    map_topic = example_parents(guide).get(selected, selected)
     parts = [
-        f'<a class="back" href="{map_href(selected)}">Feature map</a>',
+        f'<a class="back" href="{map_href(map_topic)}">Feature map</a>',
         f"<h1>{escape(topics[selected])}</h1>",
     ]
     if selected == "verification":
@@ -666,10 +691,11 @@ def overview_article(guide, topics, ordered):
         parts.append('<p class="lead">' + inline(guide["about"]) + "</p>")
     if ordered:
         parts.append(map_html(guide, topics, ordered, map_links(topics, ordered)))
-    else:
+    elif not topics:
         parts.append(
             '<p>No walkthroughs were found. <a href="?view=files">Browse source files</a></p>'
         )
+    parts.append(embedded_examples(guide, None))
     if guide["policy_error"]:
         parts.append(
             "<section><h2>Verification setup</h2><p>"

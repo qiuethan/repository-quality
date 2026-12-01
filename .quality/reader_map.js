@@ -52,15 +52,9 @@
         const x = compact ? (nodes.length === 1 ? 0 : (i % 2 ? 99 : -99)) : sign * 295;
         const y = compact ? sign * (98 + Math.floor(i / 2) * 86) : row * 118;
         positions.set(key, {x, y, context: id});
-        if (!id && !compact) addPreview(positions, key, sign, y);
       });
     });
     return positions;
-  }
-
-  function addPreview(positions, key, sign, y) {
-    const edge = outgoingEdges.get(key)?.find(edge => graph.nodes[edge.to].detail && !positions.has(edge.to));
-    if (edge) positions.set(edge.to, {x: sign * 560, y, context: key});
   }
 
   function relationToCenter(key) {
@@ -68,7 +62,6 @@
     if (outgoing) return outgoing.relation;
     const incoming = incomingEdges.get(current)?.find(edge => edge.from === key);
     if (incoming?.relation === 'calls') return 'calls this feature';
-    if (incoming?.relation === 'has example') return 'example of';
     return '';
   }
 
@@ -164,7 +157,7 @@
     arrow.append(svgElement('polygon', {points: '0,0 8,4 0,8', fill: '#617d83'}));
     wires.replaceChildren(arrow);
     for (const edge of graph.edges) {
-      if (!compact || edge.from === current || edge.to === current) wire(edge, compact);
+      if (edge.from === current || edge.to === current) wire(edge, compact);
     }
   }
 

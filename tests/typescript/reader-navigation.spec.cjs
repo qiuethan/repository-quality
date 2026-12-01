@@ -48,6 +48,10 @@ for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
     const map = main.getByRole('navigation', {name: 'Feature map'});
     const check = map.getByRole('button', {name: 'Check a change', exact: true});
     await expect(check).toBeVisible();
+    const title = 'Why the release notes check failed';
+    await expect(map.getByRole('button', {name: title})).toHaveCount(0);
+    await expect(map.getByRole('option', {name: title})).toHaveCount(0);
+    await expect(map.locator('.atlas-node:not([data-kind="Project"]):not([data-kind="Feature"])')).toHaveCount(0);
     const initial = await check.boundingBox();
     await map.getByRole('button', {name: 'Zoom in', exact: true}).click();
     expect((await check.boundingBox()).width).toBeGreaterThan(initial.width);
@@ -70,11 +74,11 @@ for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
     await map.getByRole('button', {name: 'Fit map', exact: true}).click();
     await check.click();
     await expect(map.getByRole('link', {name: 'run_check', exact: true})).toBeVisible();
-    await map.getByRole('button', {name: 'Why the release notes check failed', exact: true}).click();
-    await map.getByRole('link', {name: 'artifact', exact: true}).click();
-    await expect(main.locator('#source[open] .source-line code').first()).toContainText('def artifact(');
+    await expect(map.getByRole('button', {name: title})).toHaveCount(0);
+    await map.getByRole('link', {name: 'run_check', exact: true}).click();
+    await expect(main.locator('#source[open] .source-line code').first()).toContainText('def run_check(');
     await main.getByRole('link', {name: 'Back to the feature map', exact: true}).click();
-    await expect(map.getByRole('link', {name: 'artifact', exact: true})).toBeVisible();
+    await expect(map.getByRole('link', {name: 'run_check', exact: true})).toBeVisible();
     await map.getByRole('button', {name: 'Whole project', exact: true}).click();
     await check.click();
     await map.getByRole('link', {name: 'Read walkthrough', exact: true}).click();
@@ -84,10 +88,13 @@ for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
     await main.getByText('See a recorded run', {exact: true}).click();
     await chooseReport(main);
     const answer = main.getByText(/adding a release note makes the check pass/i);
-    const title = 'Why the release notes check failed';
-    const start = main.getByRole('link', {name: title, exact: true});
-    await expect(start).toBeVisible();
-    await start.click();
+    const featureURL = page.url();
+    await expect(answer).toBeHidden();
+    await main.getByText(title, {exact: true}).click();
+    await expect(answer).toBeVisible();
+    await expect(page).toHaveURL(featureURL);
+    await expect(main.locator('.branches li')).toHaveCount(2);
+    await main.getByRole('link', {name: 'Open full example', exact: true}).click();
 
     const walkthrough = page.url();
     await expect(main.getByRole('heading', {level: 1})).toHaveText(title);

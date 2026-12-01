@@ -146,7 +146,9 @@ def shipping(total):
         key = "cart.py#checkout"
         status, page = reader.page(None, None, feature=key)
         self.assertIn("<h1>Checkout</h1>", page)
-        self.assertIn("Expected result", page)
+        self.assertLess(
+            page.index("Inside this feature"), page.index("Expected result")
+        )
         self.assertIn("is at least 50", page)
         self.assertIn("feature=cart.py%23checkout&amp;file=rates.py", page)
         source = reader.page("rates.py", "shipping", feature=key)[1]
@@ -275,6 +277,22 @@ def shipping(total):
         self.assertEqual(status, 200)
         self.assertIn("Select a parcel.", page)
         self.assertIn("ship-parcel", page)
+
+    def test_standalone_exercise_is_reachable_below_the_map_without_a_parent(self):
+        (self.repo / "README.md").write_text(
+            "# Parcels\n\n## Try a sample shipment\n\nA sample costs five.\n\n"
+            "<details><summary>Try it yourself</summary>\n\n```sh\nship a-box\n```\n\n</details>\n"
+        )
+        (self.repo / "parcel.py").write_text("def ship(): return 5\n")
+        reader = Reader(self.repo)
+        page = reader.page(None, None)[1]
+        url = 'href="?feature=task-try-a-sample-shipment"'
+        self.assertLess(page.index("Browse all features"), page.index(url))
+        map_index = page.split("Browse all features", 1)[1].split("</nav>", 1)[0]
+        self.assertNotIn(url, map_index)
+        self.assertIn('href="?feature=parcel.py%23ship"', map_index)
+        example = reader.page(None, None, feature="task-try-a-sample-shipment")[1]
+        self.assertIn("ship a-box", example)
 
     def test_file_rule_diagram_tracks_policy_example_and_omits_ambiguous_checks(self):
         subprocess.run(["git", "init", "-q", self.repo], check=True)

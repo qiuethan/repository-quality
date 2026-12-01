@@ -71,7 +71,7 @@ The report pairs your local edits with the checks that cover them. If a check fa
 
 ## Read documentation from live source
 
-Open the feature map in your browser. Select a feature on the map to see its connections. Open a connected source file or read the walkthrough.
+Open the feature map to see what the project does. Select a feature to explore its code and tests, or read its walkthrough for worked examples.
 
 ```sh
 ./quality docs

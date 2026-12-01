@@ -59,20 +59,15 @@ def connections(guide, key, topics):
         for symbol in ("run_check", "checks_passed", "validate"):
             if symbol in guide["verification_sources"]:
                 yield "uses", source_node(".quality/runner.py", symbol)
-        for target, task in guide["tasks"].items():
-            if task["file_rule"]:
-                yield "has example", (target, None)
 
 
 def graph_data(guide, topics, ordered):
     nodes = {"": {"label": guide["name"], "kind": "Project"}}
     edges = {}
     for key in ordered:
-        task = guide["tasks"].get(key, {})
-        kind = "Example" if task.get("exercise") or task.get("file_rule") else "Feature"
         nodes[key] = {
             "label": topics[key],
-            "kind": kind,
+            "kind": "Feature",
             "url": "?" + urlencode({"feature": key}),
         }
         edges["", key, "includes"] = None
