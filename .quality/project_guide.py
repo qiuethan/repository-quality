@@ -10,6 +10,13 @@ from checks import inside
 from source_docs import JS_EXTENSIONS, javascript_entries, read_document
 
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
+VERIFICATION_FUNCTIONS = ("run_check", "checks_passed", "validate")
+
+
+def title(name):
+    short = name.rsplit(".", 1)[-1]
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", short).strip("_").replace("_", " ")
+    return words[:1].upper() + words[1:] or name
 
 
 def is_test(name):
@@ -256,16 +263,22 @@ def walkthrough_lines(markdown):
             yield ("code" if fence else "text"), line
 
 
+def task_heading(line):
+    heading = re.fullmatch(r'##\s+(?:<a name="([\w-]+)"></a>\s*)?(.+)', line)
+    if heading:
+        anchor, title = heading.groups()
+        slug = anchor or re.sub(r"[^\w]+", "-", title.lower()).strip("-")
+        return {"key": "task-" + slug, "title": title, "blocks": [("text", [])]}
+    return None
+
+
 def readme_sections(markdown):
     section = None
     for kind, line in walkthrough_lines(markdown):
         if kind == "text" and line.startswith("#"):
             if section:
                 yield section
-            heading = re.fullmatch(r"##\s+(.+)", line)
-            section = (
-                {"title": heading[1], "blocks": [("text", [])]} if heading else None
-            )
+            section = task_heading(line)
         elif section:
             if kind.endswith("-start"):
                 section["blocks"].append((kind.split("-")[0], []))
@@ -275,39 +288,100 @@ def readme_sections(markdown):
         yield section
 
 
+def prose_blocks(content):
+    for paragraph in re.split(r"\n\s*\n", content):
+        text = paragraph.strip()
+        summary = re.fullmatch(r"<details>\s*<summary>([^<>]+)</summary>", text)
+        if summary:
+            yield "summary", summary[1]
+        elif text == "</details>":
+            yield "end", ""
+        elif not text.startswith(("|", "<", "!")):
+            yield "text", text
+
+
 def walkthrough_blocks(section):
-    blocks = []
     for kind, lines in section["blocks"]:
         content = "\n".join(lines).strip()
         if not content:
             continue
         if kind == "code":
-            blocks.append((kind, content))
+            yield kind, content
         else:
-            blocks.extend(
-                (kind, paragraph.strip())
-                for paragraph in re.split(r"\n\s*\n", content)
-                if not paragraph.lstrip().startswith(("|", "<", "!"))
-            )
-    return blocks
+            yield from prose_blocks(content)
 
 
-def documented_tasks(markdown):
+def split_exercise(blocks):
+    markers = [
+        (i, kind) for i, (kind, _) in enumerate(blocks) if kind in {"summary", "end"}
+    ]
+    if len(markers) == 2:
+        start, end = markers
+        if start[1] == "summary" and end == (len(blocks) - 1, "end"):
+            i = start[0]
+            return blocks[:i], {"title": blocks[i][1], "blocks": blocks[i + 1 : -1]}
+    return [(kind, text) for kind, text in blocks if kind in {"text", "code"}], None
+
+
+def walkthrough_sources(blocks, inputs, files):
+    prose, sources = [], []
+    for kind, text in blocks:
+        reference = re.fullmatch(r'\[([^\]]+)\]\(([^\s)]+) "([\w.$]+)"\)', text)
+        if kind != "text" or not reference:
+            prose.append((kind, text))
+            continue
+        label, file, symbol = reference.groups()
+        file = Path(file).as_posix()
+        if file in files and symbol in file_declarations(inputs, file):
+            sources.append((label, file, symbol))
+    return prose, sources
+
+
+def example_file_rule(blocks, inputs, sources):
+    """Recognize the same single-file policy that the verifier would accept."""
+    from runner import validate
+
+    if (".quality/checks.py", "artifact") not in {
+        (file, symbol) for _, file, symbol in sources
+    }:
+        return None
+    for kind, text in blocks:
+        if kind != "code" or not text.lstrip().startswith("{"):
+            continue
+        try:
+            checks = validate(text, inputs.root)["checks"]
+        except (ValueError, TypeError, OSError):
+            continue
+        if len(checks) == 1 and checks[0]["kind"] == "artifact":
+            return checks[0]
+    return None
+
+
+def documented_tasks(markdown, inputs, files):
     tasks = {}
     for section in readme_sections(markdown):
-        blocks = walkthrough_blocks(section)
+        blocks = list(walkthrough_blocks(section))
         if not any(kind == "code" for kind, _ in blocks):
             continue
-        intro = next((text for kind, text in blocks if kind == "text"), "")
-        if not intro:
-            continue
-        name = section["title"]
-        key = "task-" + re.sub(r"[^\w]+", "-", name.lower()).strip("-")
-        tasks[key] = {"title": name, "intro": intro, "blocks": blocks}
+        body, exercise = split_exercise(blocks)
+        body, sources = walkthrough_sources(body, inputs, files)
+        if exercise and not any(kind == "text" for kind, _ in body):
+            body.extend(exercise["blocks"])
+            exercise = None
+        intro = next((text for kind, text in body if kind == "text"), "")
+        if intro:
+            tasks[section["key"]] = {
+                "title": section["title"],
+                "intro": intro,
+                "blocks": body,
+                "exercise": exercise,
+                "sources": sources,
+                "file_rule": example_file_rule(blocks, inputs, sources),
+            }
     return tasks
 
 
-def public_functions(inputs, file):
+def file_declarations(inputs, file):
     if file not in inputs.declarations:
         data = inputs.read(file)
         entries = []
@@ -316,41 +390,75 @@ def public_functions(inputs, file):
                 entries, _, _ = read_document(inputs.root, file, None, None, data)
             except (SyntaxError, ValueError, OSError, RecursionError):
                 pass
-        inputs.declarations[file] = {
-            e["name"]: e
-            for e in entries
-            if e["kind"] == "Function" and "." not in e["name"]
-        }
+        inputs.declarations[file] = {e["name"]: e for e in entries}
     return inputs.declarations[file]
 
 
-def implementation_steps(inputs, files, feature):
-    steps = []
-    seen = set()
-    for module, symbol in feature["item"].get("calls", []):
-        target = (
-            resolve_module(files, feature["file"], module)
-            if module
-            else feature["file"]
-        )
+def public_functions(inputs, file):
+    return {
+        name: entry
+        for name, entry in file_declarations(inputs, file).items()
+        if entry["kind"] == "Function" and "." not in name
+    }
+
+
+def resolved_calls(inputs, files, file, item):
+    targets = {}
+    for module, symbol in item.get("calls", []):
+        target = resolve_module(files, file, module) if module else file
+        if target:
+            entry = file_declarations(inputs, target).get(symbol)
+            if entry and entry["kind"] == "Function":
+                targets[target, symbol] = None
+    return list(targets)
+
+
+def task_entry_points(inputs, task):
+    handler = task.get("implementation")
+    if handler:
+        yield handler["file"], handler["symbol"]
+        return
+    for _, file, symbol in task["sources"]:
         if (
-            not target
-            or (target, symbol) in seen
-            or (target == feature["file"] and symbol == feature["item"]["name"])
+            not is_test(file)
+            and file_declarations(inputs, file)[symbol]["kind"] == "Function"
         ):
+            yield file, symbol
+
+
+def implementation_graph(inputs, files, examples, tasks, verification):
+    pending = [(f["file"], f["item"]["name"]) for f in examples.values()]
+    for task in tasks.values():
+        pending.extend(task_entry_points(inputs, task))
+    pending.extend(
+        (".quality/runner.py", s) for s in VERIFICATION_FUNCTIONS if s in verification
+    )
+    calls = {}
+    while pending:
+        key = pending.pop()
+        if key in calls:
             continue
-        entry = public_functions(inputs, target).get(symbol)
-        if entry:
-            steps.append((target, entry))
-            seen.add((target, symbol))
-        if len(steps) == 4:
-            break
-    return steps
+        file, symbol = key
+        entry = file_declarations(inputs, file)[symbol]
+        calls[key] = resolved_calls(inputs, files, file, entry)
+        pending.extend(calls[key])
+    return calls
+
+
+def attach_walkthrough_steps(inputs, examples, calls):
+    for feature in examples.values():
+        key = (feature["file"], feature["item"]["name"])
+        feature["steps"] = [
+            (file, file_declarations(inputs, file)[symbol])
+            for file, symbol in calls[key]
+            if (file, symbol) != key
+        ][:4]
 
 
 def project_policy(inputs, root):
     policy = None
     policy_error = ""
+    digest = ""
     if (
         inputs.read("quality") is not None
         and (raw := inputs.read("quality.json")) is not None
@@ -359,9 +467,10 @@ def project_policy(inputs, root):
 
         try:
             policy = validate(raw.decode(), root)
+            digest = hashlib.sha256(raw).hexdigest()
         except (TypeError, ValueError, OSError) as error:
             policy_error = str(error)
-    return policy, policy_error
+    return policy, policy_error, digest
 
 
 def include_public_functions(inputs, application, examples):
@@ -388,8 +497,6 @@ def application_features(inputs, files):
     tests = [f for f in application if is_test(f)]
     examples = worked_examples(inputs, set(application), tests)
     include_public_functions(inputs, application, examples)
-    for feature in examples.values():
-        feature["steps"] = implementation_steps(inputs, set(application), feature)
     return examples
 
 
@@ -401,7 +508,10 @@ def attach_task_handlers(inputs, tasks, files):
         "replay": ("replay", "replay_case"),
     }
     for task in tasks.values():
-        commands = "\n".join(text for kind, text in task["blocks"] if kind == "code")
+        blocks = task["blocks"]
+        if task["exercise"]:
+            blocks = blocks + task["exercise"]["blocks"]
+        commands = "\n".join(text for kind, text in blocks if kind == "code")
         command = re.search(r"(?:^|\s)\./quality (\w+)", commands)
         if not command or command[1] not in handlers:
             continue
@@ -432,21 +542,31 @@ def project_identity(root, inputs):
 def build_guide(root, files):
     inputs = Inputs(root, files)
     name, about, markdown = project_identity(root, inputs)
-    policy, policy_error = project_policy(inputs, root)
-    # In an adopted repository, begin with the application's own behavior.
-    toolkit = "quality verify" in str(about) and (
+    policy, policy_error, policy_digest = project_policy(inputs, root)
+    # The verifier's own guide should survive edits to its introductory prose.
+    verifier_checkout = (
+        ".quality/runner.py" in files and "scripts/build_release.py" in files
+    )
+    toolkit = (verifier_checkout or "quality verify" in str(about)) and (
         policy is not None or bool(policy_error)
     )
     examples = {} if toolkit else application_features(inputs, files)
-    tasks = documented_tasks(markdown)
+    tasks = documented_tasks(markdown, inputs, set(files))
     if toolkit:
         attach_task_handlers(inputs, tasks, files)
+    runner = ".quality/runner.py"
+    sources = file_declarations(inputs, runner) if policy and runner in files else {}
+    calls = implementation_graph(inputs, set(files), examples, tasks, sources)
+    attach_walkthrough_steps(inputs, examples, calls)
     return {
+        "implementation_calls": calls,
+        "verification_sources": sources.keys(),
         "name": str(name),
         "about": str(about),
         "examples": examples,
         "tasks": tasks,
         "policy": policy,
         "policy_error": policy_error,
+        "policy_digest": policy_digest,
         "toolkit": toolkit,
     }, inputs.stamps

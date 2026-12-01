@@ -16,9 +16,9 @@ def feature_href(key):
     return "?" + escape(urlencode({"feature": key}))
 
 
-def source_return_link(feature, label):
+def source_return_link(feature, label, anchor=""):
     if label:
-        return f'<a class="back" href="{feature_href(feature)}">Back to {escape(label)}</a>'
+        return f'<a class="back" href="{feature_href(feature)}{anchor}">Back to {escape(label)}</a>'
     return '<a class="back" href="?view=files">All source files</a>'
 
 

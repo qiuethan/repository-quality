@@ -1,6 +1,8 @@
 """Read documentation through the launcher against changing, uncommitted source."""
 
+import html
 import json
+import re
 import os
 import signal
 import subprocess
@@ -136,19 +138,25 @@ def shipping(total):
         for fragment in (
             "Parcel desk",
             "Calculate parcel charges.",
-            "quote(20)",
-            "Read the walkthrough",
-            "cancel",
+            "Feature map",
+            "Checkout",
+            "Cancel",
         ):
             self.assertIn(fragment, page)
         key = "cart.py#checkout"
         status, page = reader.page(None, None, feature=key)
         self.assertIn("<h1>Checkout</h1>", page)
-        self.assertIn("Expected result", page)
+        self.assertLess(
+            page.index("Inside this feature"), page.index("Expected result")
+        )
         self.assertIn("is at least 50", page)
         self.assertIn("feature=cart.py%23checkout&amp;file=rates.py", page)
         source = reader.page("rates.py", "shipping", feature=key)[1]
         self.assertIn('href="?feature=cart.py%23checkout">Back to Checkout', source)
+        mapped = reader.page("rates.py", "shipping", "map", key)[1]
+        self.assertIn('href="?#map=cart.py%23checkout">Back to the feature map', mapped)
+        overview = reader.page("rates.py", "shipping", "map-overview", key)[1]
+        self.assertIn('href="?#walkthroughs">Back to the feature map', overview)
         self.assertIn("file=rates.py&amp;symbol=shipping", page)
         self.assertIn("file=test_cart.py#L3", page)
         before = reader.revision(None)
@@ -156,6 +164,139 @@ def shipping(total):
         self.assertNotEqual(before, reader.revision(None))
         self.assertIn("is at least 80", reader.page(None, None, feature=key)[1])
         self.assertEqual(reader.page(None, None, feature="missing")[0], 404)
+
+    def test_map_updates_the_connections_when_a_function_stops_calling_a_helper(self):
+        cart = self.repo / "cart.py"
+        cart.write_text("from rates import fee\ndef checkout(): return fee()\n")
+        (self.repo / "rates.py").write_text("def fee(): return 5\n")
+        (self.repo / "test_cart.py").write_text(
+            "from cart import checkout\ndef test_price(): assert checkout() == 5\n"
+        )
+        reader = Reader(self.repo)
+
+        def connections():
+            page = reader.page(None, None)[1]
+            payload = re.search(r'data-graph="([^"]+)"', page)
+            self.assertIsNotNone(
+                payload, "The overview must publish its live relationships"
+            )
+            graph = json.loads(html.unescape(payload[1]))
+            return {
+                (edge["relation"], graph["nodes"][edge["to"]]["label"])
+                for edge in graph["edges"]
+                if edge["from"] == "cart.py#checkout"
+            }
+
+        self.assertIn(("calls", "Fee"), connections())
+        self.assertIn(("tested by", "test_price"), connections())
+        cart.write_text("def checkout(): return 5\n")
+        self.assertNotIn(("calls", "Fee"), connections())
+        self.assertIn(("tested by", "test_price"), connections())
+
+    def implementation_calls(self, reader, file, symbol):
+        page = reader.page(None, None)[1]
+        payload = re.search(r'data-graph="([^"]+)"', page)
+        graph = json.loads(html.unescape(payload[1]))
+        url = f"?file={file}&symbol={symbol}#source"
+        return [
+            graph["nodes"][key]["label"] for key in graph.get("calls", {}).get(url, [])
+        ]
+
+    def test_documented_feature_can_have_two_independent_code_roots(self):
+        (self.repo / "README.md").write_text(
+            "# Orders\n\n## Place an order\n\nReserve stock and arrange delivery.\n\n"
+            '[Reserve stock](warehouse.py "_reserve")\n\n'
+            '[Arrange delivery](dispatch.py "_send")\n\n'
+            "```sh\norder submit\n```\n"
+        )
+        (self.repo / "warehouse.py").write_text(
+            "def _reserve(): return _count()\ndef _count(): return 2\n"
+        )
+        (self.repo / "dispatch.py").write_text(
+            "def _send(): return _label()\ndef _label(): return 'ready'\n"
+        )
+        reader = Reader(self.repo)
+        self.assertEqual(
+            self.implementation_calls(reader, "warehouse.py", "_reserve"), ["_count"]
+        )
+        self.assertEqual(
+            self.implementation_calls(reader, "dispatch.py", "_send"), ["_label"]
+        )
+
+    def test_python_tree_follows_siblings_and_a_private_helper_after_an_edit(self):
+        (self.repo / "app.py").write_text(
+            "from pricing import quote as price\n"
+            "def checkout(items):\n    if items: return price(items) + _fee()\n"
+            "def _fee(): return 1\n"
+        )
+        pricing = self.repo / "pricing.py"
+        pricing.write_text(
+            "def quote(items): return _round(sum(items))\n"
+            "def _round(value): return quote([value]) if value < 0 else value\n"
+        )
+        reader = Reader(self.repo)
+        self.assertEqual(
+            self.implementation_calls(reader, "app.py", "checkout"), ["quote", "_fee"]
+        )
+        self.assertEqual(
+            self.implementation_calls(reader, "pricing.py", "quote"), ["_round"]
+        )
+        self.assertEqual(
+            self.implementation_calls(reader, "pricing.py", "_round"), ["quote"]
+        )
+        pricing.write_text("def quote(items): return sum(items)\n")
+        self.assertEqual(self.implementation_calls(reader, "pricing.py", "quote"), [])
+
+    def test_typescript_tree_resolves_arrow_functions_and_excludes_callback_bodies(
+        self,
+    ):
+        (self.repo / "app.ts").write_text(
+            "import {rate as price} from './rates';\n"
+            "const fee = () => 1;\n"
+            "export function checkout(n: number) {\n"
+            "  const later = () => unused();\n"
+            "  if (n) return price(n) + fee();\n"
+            "}\nfunction unused() {}\n"
+        )
+        (self.repo / "rates.ts").write_text(
+            "export function rate(n: number) { return Math.ceil(tax(n)); }\n"
+            "function tax(n: number) { return n * 1.1; }\n"
+        )
+        with patch.dict(os.environ, self.env):
+            reader = Reader(self.repo)
+            self.assertEqual(
+                self.implementation_calls(reader, "app.ts", "checkout"), ["rate", "fee"]
+            )
+            self.assertEqual(
+                self.implementation_calls(reader, "rates.ts", "rate"), ["tax"]
+            )
+
+    def test_decision_map_follows_edits_to_a_function_and_keeps_other_paths_readable(
+        self,
+    ):
+        source = self.repo / "parcel.py"
+        source.write_text(
+            "def shipping(total):\n    if total >= 50:\n        return 0\n    else:\n        return 5\n"
+        )
+        reader = Reader(self.repo)
+
+        def page():
+            return (
+                reader.page(None, None, feature="parcel.py#shipping")[1]
+                .split("<main")[1]
+                .split("</main>")[0]
+            )
+
+        self.assertIn('class="branches"', page())
+        self.assertIn("is at least 50?", page())
+        source.write_text(
+            "def shipping(total):\n    if total >= 80:\n        return 0\n    return 9\n"
+        )
+        self.assertIn("is at least 80?", page())
+        self.assertIn("Return 9.", page())
+        source.write_text("def shipping(total): return total + 3\n")
+        self.assertNotIn('class="branches"', page())
+        self.assertIn("total + 3", page())
 
     def test_readme_workflow_and_real_policy(self):
         (self.repo / "quality").write_text("launcher")
@@ -175,7 +316,7 @@ def shipping(total):
         )
         reader = Reader(self.repo)
         page = reader.page(None, None)[1]
-        self.assertIn("Verify a change", page)
+        self.assertIn("Check a change", page)
         self.assertEqual(page.count('href="?feature=task-deploy-a-preview"'), 1)
         verification = reader.page(None, None, feature="verification")[1]
         self.assertIn("1 required check", verification)
@@ -191,7 +332,7 @@ def shipping(total):
             feature.index("The preview displays the result."),
             feature.index("Preview ready"),
         )
-        self.assertIn("Next walkthrough", feature)
+        self.assertIn('href="?#map=task-deploy-a-preview">Feature map', feature)
         (self.repo / "quality.json").write_text("{")
         self.assertIn("Verification setup", reader.page(None, None)[1])
 
@@ -204,6 +345,96 @@ def shipping(total):
         page = Reader(self.repo).page(None, None, feature="task-write-a-guide")[1]
         self.assertIn("~~~sh\nrun-example\n~~~", page)
         self.assertIn("The reader shows the complete example.", page)
+
+    def test_walkthrough_with_only_an_exercise_keeps_its_instructions(self):
+        (self.repo / "README.md").write_text(
+            "# Parcel desk\n\n## Ship a parcel\n\n<details><summary>Steps</summary>\n\n"
+            "Select a parcel.\n\n```sh\nship-parcel\n```\n\n</details>\n"
+        )
+        status, page = Reader(self.repo).page(None, None, feature="task-ship-a-parcel")
+        self.assertEqual(status, 200)
+        self.assertIn("Select a parcel.", page)
+        self.assertIn("ship-parcel", page)
+
+    def test_standalone_exercise_is_reachable_below_the_map_without_a_parent(self):
+        (self.repo / "README.md").write_text(
+            "# Parcels\n\n## Try a sample shipment\n\nA sample costs five.\n\n"
+            "<details><summary>Try it yourself</summary>\n\n```sh\nship a-box\n```\n\n</details>\n"
+        )
+        (self.repo / "parcel.py").write_text("def ship(): return 5\n")
+        reader = Reader(self.repo)
+        page = reader.page(None, None)[1]
+        url = 'href="?feature=task-try-a-sample-shipment"'
+        self.assertLess(page.index("Browse all features"), page.index(url))
+        map_index = page.split("Browse all features", 1)[1].split("</nav>", 1)[0]
+        self.assertNotIn(url, map_index)
+        self.assertIn('href="?feature=parcel.py%23ship"', map_index)
+        example = reader.page(None, None, feature="task-try-a-sample-shipment")[1]
+        self.assertIn("ship a-box", example)
+
+    def test_file_rule_diagram_tracks_policy_example_and_omits_ambiguous_checks(self):
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        source = self.repo / ".quality/checks.py"
+        source.parent.mkdir()
+        source.write_text("def artifact(check, root): pass\n")
+        readme = self.repo / "README.md"
+        reader = Reader(self.repo)
+        policy = {
+            "version": 1,
+            "checks": [{"id": "notes", "kind": "artifact", "path": "NOTES.md"}],
+        }
+
+        def change_example():
+            readme.write_text(
+                '# Tool\n\n## Check a file\n\nTry the file rule.\n\n[See the rule](.quality/checks.py "artifact")\n\n'
+                + "```json\n"
+                + json.dumps(policy)
+                + "\n```\n"
+            )
+            return reader.page(None, None, feature="task-check-a-file")[1]
+
+        self.assertIn("Does <code>NOTES.md</code>", change_example())
+        policy["checks"][0].update(path="release.txt", sha256="a" * 64)
+        self.assertIn("Does <code>release.txt</code>", change_example())
+        self.assertIn("required SHA-256 digest", change_example())
+        policy["checks"].append(
+            {"id": "other", "kind": "artifact", "path": "README.md"}
+        )
+        self.assertNotIn('class="decision"', change_example())
+
+    def test_walkthrough_evidence_tracks_its_named_declaration(self):
+        (self.repo / "README.md").write_text(
+            '# Demo\n\nCheck a receipt.\n\n## <a name="receipt"></a>Check the total\n\n'
+            'A negative total fails.\n\n[See the rule](order.py "Order.total")\n\n'
+            "<details><summary>Try it yourself</summary>\n\n```sh\nverify-order\n```\n\n</details>\n"
+        )
+        source = self.repo / "order.py"
+        body = "class Order:\n    def total(self): return 9\n"
+        source.write_text(body)
+        reader = Reader(self.repo)
+
+        def walkthrough():
+            status, html = reader.page(None, None, feature="task-receipt")
+            self.assertEqual(status, 200)
+            return html
+
+        def source_excerpt():
+            status, html = reader.page(
+                "order.py", "Order.total", feature="task-receipt"
+            )
+            self.assertEqual(status, 200)
+            return html.split('<details id="source" open>', 1)[1].split(
+                "</details>", 1
+            )[0]
+
+        self.assertIn("symbol=Order.total", walkthrough())
+        self.assertIn('id="L2"', source_excerpt())
+        source.write_text("\n" + body)
+        self.assertIn('id="L3"', source_excerpt())
+        self.assertNotIn('id="L2"', source_excerpt())
+        source.write_text(body.replace("def total", "def subtotal"))
+        self.assertNotIn("See the rule", walkthrough())
+        self.assertIn("verify-order", walkthrough())
 
     def test_navigation_coverage_reports_executed_source_lines(self):
         report = self.repo / "coverage.xml"

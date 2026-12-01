@@ -1,12 +1,22 @@
 # Repository Quality
 
-Repository Quality gives a project one command to answer “Is this change ready?” Run `./quality verify` and it reads `quality.json`, runs the checks your team chose, and tells you which ones need attention. Contributors and CI can run the same checks.
+Repository Quality shows what needs fixing before your team merges a change. Your team chooses which checks to run.
 
-Projects can supply checks in their own languages and tools. [Portability requirements](AGENTS.md#portability-requirement)
+Run `./quality verify` to see which checks passed and which need attention. It reads the checks from `quality.json`. Contributors and CI can run the same checks, using their project’s own languages and tools. [Portability requirements](AGENTS.md#portability-requirement)
 
-## Try this checkout
+## <a name="try-this-checkout"></a>Why the release notes check failed
 
-Suppose a release needs a changelog. The tests can all pass while the changelog is missing. Here’s how to make that requirement visible, using only Python 3.9 or newer.
+The code passed its tests. The team also requires a note telling people what changed. The note was missing. Adding a release note makes the check pass.
+
+The check looks for a file named `CHANGELOG.md`. An empty file also fails. A person reads the note to decide whether it explains the change.
+
+[See the rule that checks the file](.quality/checks.py "artifact")
+
+[See the test that reproduces the failure](tests/test_documentation.py "DocumentationTests.test_readme_walkthrough_fails_then_recovers")
+
+<details><summary>Try it yourself</summary>
+
+You’ll need Python 3.9 or newer.
 
 From the root of your `repository-quality` checkout, create an empty folder named `quality-demo`. Save this as `quality-demo/quality.json`.
 
@@ -34,7 +44,9 @@ Running release-notes …
 Verification failed.
 ```
 
-Write one release note in `quality-demo/CHANGELOG.md` and run the same command again. Look for `1/1 required checks passed.` and the final line `Verification passed.` This rule checks that the file contains something. A reviewer still needs to decide whether the note explains the change.
+Write one release note in `quality-demo/CHANGELOG.md` and run the same command again. Look for `1/1 required checks passed.` and the final line `Verification passed.`
+
+</details>
 
 ## Adopt it in a repository
 
@@ -59,7 +71,7 @@ The report pairs your local edits with the checks that cover them. If a check fa
 
 ## Read documentation from live source
 
-Open the project guide in your browser and choose a feature to follow it through the code.
+Open the feature map to see what the project does. Select a feature to put it at the center of the mind map. Its branches show where the work happens. Select a function with a plus sign to see what it calls, or choose **View code** to read its implementation. **Expand** gives the map the whole window. Press Escape to return. Worked examples are in the feature walkthrough.
 
 ```sh
 ./quality docs
