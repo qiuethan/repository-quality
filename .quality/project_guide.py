@@ -486,8 +486,11 @@ def build_guide(root, files):
     inputs = Inputs(root, files)
     name, about, markdown = project_identity(root, inputs)
     policy, policy_error = project_policy(inputs, root)
-    # In an adopted repository, begin with the application's own behavior.
-    toolkit = "quality verify" in str(about) and (
+    # The verifier's own guide should survive edits to its introductory prose.
+    verifier_checkout = (
+        ".quality/runner.py" in files and "scripts/build_release.py" in files
+    )
+    toolkit = (verifier_checkout or "quality verify" in str(about)) and (
         policy is not None or bool(policy_error)
     )
     examples = {} if toolkit else application_features(inputs, files)

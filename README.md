@@ -1,12 +1,14 @@
 # Repository Quality
 
-Repository Quality gives a project one command to answer “Is this change ready?” Run `./quality verify` and it reads `quality.json`, runs the checks your team chose, and tells you which ones need attention. Contributors and CI can run the same checks.
+Repository Quality shows what needs fixing before your team merges a change. Your team chooses which checks to run.
 
-Projects can supply checks in their own languages and tools. [Portability requirements](AGENTS.md#portability-requirement)
+Run `./quality verify` to see which checks passed and which need attention. It reads the checks from `quality.json`. Contributors and CI can run the same checks, using their project’s own languages and tools. [Portability requirements](AGENTS.md#portability-requirement)
 
-## <a name="try-this-checkout"></a>See how a missing changelog fails verification
+## <a name="try-this-checkout"></a>Why the release notes check failed
 
-The tests can pass while a release check fails. In this example, the release check requires a nonempty `CHANGELOG.md`. A missing or empty file fails. Adding a release note makes the check pass. A reviewer still decides whether the note explains the change.
+The code passed its tests. The team also requires a note telling people what changed. The note was missing. Adding a release note makes the check pass.
+
+The check looks for a file named `CHANGELOG.md`. An empty file also fails. A person reads the note to decide whether it explains the change.
 
 [See the rule that checks the file](.quality/checks.py "artifact")
 

@@ -618,9 +618,9 @@ def starting_walkthrough(guide, topics, primary):
     href = feature_href(primary)
     label = escape(topics[primary])
     task = guide["tasks"].get(primary)
-    if task and task["exercise"]:
-        return f'<h3><a href="{href}">{label}</a></h3>'
     summary = topic_summary(guide, primary)
+    if task and task["exercise"]:
+        return f'<h3><a href="{href}">{label}</a></h3><p>{summary}</p>'
     return (
         f"<h3>{label}</h3><p>{summary}</p>"
         f'<a class="start-link" href="{href}">Read the walkthrough <span aria-hidden="true">→</span></a>'
@@ -632,9 +632,11 @@ def overview_article(guide, topics, primary):
     if guide["about"]:
         parts.append('<p class="lead">' + inline(guide["about"]) + "</p>")
     if primary:
+        task = guide["tasks"].get(primary)
+        heading = "Example" if task and task["exercise"] else "Start here"
         parts.extend(
             [
-                '<section id="walkthroughs"><h2>Start here</h2><div class="starter">',
+                f'<section id="walkthroughs"><h2>{heading}</h2><div class="starter">',
                 starting_walkthrough(guide, topics, primary),
                 "</div></section>",
             ]

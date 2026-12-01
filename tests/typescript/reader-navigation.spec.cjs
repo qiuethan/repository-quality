@@ -16,14 +16,16 @@ for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
     await page.setViewportSize({width, height: 844});
     await page.goto(process.env.READER_URL);
     const main = page.getByRole('main');
-    const title = 'See how a missing changelog fails verification';
+    const answer = main.getByText(/adding a release note makes the check pass/i);
+    await expect(answer).toBeInViewport({ratio: 1});
+    const title = 'Why the release notes check failed';
     const start = main.getByRole('link', {name: title, exact: true});
     await expect(start).toBeInViewport();
     await start.click();
 
     const walkthrough = page.url();
     await expect(main.getByRole('heading', {level: 1})).toHaveText(title);
-    await expect(main.getByText(/adding a release note makes the check pass/i)).toBeInViewport();
+    await expect(answer).toBeInViewport();
     const exercise = main.getByText('Try it yourself', {exact: true});
     await expect(main.locator('pre').first()).toBeHidden();
     await followEvidence(page, 'See the rule that checks the file', 'def artifact(', walkthrough);
