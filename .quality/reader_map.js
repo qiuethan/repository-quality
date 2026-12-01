@@ -20,7 +20,14 @@
   const plane = atlas.querySelector('.atlas-plane');
   const wires = plane.querySelector('svg');
   const picker = atlas.querySelector('select');
-  const detail = atlas.querySelector('.atlas-detail');
+  const back = atlas.querySelector('.atlas-back');
+  const walkthrough = atlas.querySelector('.atlas-read');
+  const expand = atlas.querySelector('.atlas-expand');
+  const legend = atlas.querySelector('.atlas-legend');
+  let hint = '';
+  const zoomLevel = atlas.querySelector('.atlas-zoom output');
+  let pageScroll = 0;
+  let traced = [];
   const camera = {x: 0, y: 0, scale: 1};
   let current = '';
   let points = new Map();
@@ -49,7 +56,7 @@
   }
 
   function remember(view) {
-    try { sessionStorage.setItem(stateKey(), JSON.stringify({expanded: [...expanded], pages, view})); }
+    try { sessionStorage.setItem(stateKey(), JSON.stringify({expanded: [...expanded], pages, view, full: document.body.classList.contains('map-expanded')})); }
     catch { /* Navigation also works without storage. */ }
   }
 
@@ -109,7 +116,7 @@
   function mapTopics() {
     const hub = topic(current, current ? 'Feature' : 'Project');
     if (!current) {
-      hub.children = graph.topics.map(key => topic(key, 'Feature'));
+      hub.children = graph.topics.map(key => topic(key, ''));
       return hub;
     }
     const edges = outgoingEdges.get(current) || [];
@@ -152,9 +159,12 @@
     hub.x = hub.y = 0;
     measure(hub);
     const sides = [[], []];
+    const spans = [0, 0];
     hub.children.forEach((node, i) => {
       node.color = palette[i % palette.length];
-      sides[i % 2].push(node);
+      const side = compact ? Number(spans[1] < spans[0]) : i % 2;
+      sides[side].push(node);
+      spans[side] += node.span;
     });
     sides.forEach((side, i) => {
       const sign = i ? -1 : 1;
@@ -168,18 +178,18 @@
     });
   }
 
-  function sourceLink(key, center) {
-    const node = graph.nodes[key];
+  function sourceLink(point) {
+    const node = graph.nodes[point.source];
     const link = document.createElement('a');
     const url = new URL(node.url, location.href);
     url.searchParams.set('view', 'map');
     url.searchParams.set('feature', current);
     link.href = url.href;
     link.className = 'map-source';
-    link.textContent = center ? node.label : 'Source';
-    link.setAttribute('aria-label', node.label);
+    link.textContent = point.parent ? 'View code' : node.label;
+    link.setAttribute('aria-label', 'View code for ' + node.label);
     link.title = 'Open ' + node.detail + ' · ' + node.label;
-    link.onclick = () => remember({...camera, dimensions});
+    link.onclick = () => remember({...camera, dimensions, source: point.id});
     return link;
   }
 
@@ -238,9 +248,10 @@
     }
     if (node.count) {
       el.setAttribute('aria-expanded', String(expanded.has(node.id)));
+      el.setAttribute('aria-description', node.count + (node.count === 1 ? ' called function' : ' called functions'));
       const count = document.createElement('span');
       count.className = 'map-count';
-      count.textContent = (expanded.has(node.id) ? '− ' : '+ ') + node.count;
+      count.textContent = node.count + (node.count === 1 ? ' call' : ' calls');
       el.append(count);
     }
     return el;
@@ -249,6 +260,7 @@
   function nodeElement(node) {
     const el = document.createElement('div');
     el.className = 'atlas-node';
+    el.dataset.point = node.id;
     el.dataset.kind = graph.nodes[node.key].kind;
     el.dataset.center = String(!node.parent);
     el.style.left = node.x + 'px';
@@ -259,7 +271,7 @@
     caption.textContent = node.caption || '';
     if (node.caption) el.append(caption);
     el.append(topicLabel(node));
-    if (node.source) el.append(sourceLink(node.source, !node.parent));
+    if (node.source) el.append(sourceLink(node));
     if (node.page) el.append(pager(node));
     return el;
   }
@@ -282,11 +294,13 @@
       line.setAttribute('d', ['M', ax, ay, 'V', node.y - sign * 14, 'Q', ax, node.y, end, node.y].join(' '));
     }
     line.style.stroke = node.color;
-    line.style.strokeWidth = parent.parent ? '2' : '3';
+    line.classList.add(parent.parent ? 'twig' : 'limb');
+    node.line = line;
     wires.append(line);
   }
 
   function paint() {
+    trace(null);
     arrange(mapTopics());
     const container = plane.querySelector('.atlas-nodes');
     const nodes = [...points.values()];
@@ -303,6 +317,8 @@
   }
 
   function applyCamera() {
+    const percent = Math.round(camera.scale * 100) + '%';
+    if (zoomLevel.textContent !== percent) zoomLevel.textContent = percent;
     plane.style.transform = 'translate(' + camera.x + 'px,' + camera.y + 'px) scale(' + camera.scale + ')';
   }
 
@@ -332,10 +348,9 @@
   function render() {
     current = activeTopic();
     picker.value = current;
-    detail.hidden = !current;
-    detail.querySelector('strong').textContent = graph.nodes[current].label;
-    detail.querySelector('a').href = graph.nodes[current].url || '?';
-    atlas.querySelector('.atlas-legend').textContent = current ? 'Select a branch to expand · Drag to pan' : 'Select a feature · Drag to pan';
+    back.hidden = walkthrough.hidden = !current;
+    atlas.dataset.selected = String(Boolean(current));
+    walkthrough.href = graph.nodes[current].url || '?';
     compact = viewport.clientWidth < 680;
     viewport.dataset.compact = String(compact);
     dimensions = viewport.clientWidth + 'x' + viewport.clientHeight;
@@ -343,11 +358,57 @@
     expanded = new Set(saved.expanded);
     pages = saved.pages || {};
     paint();
+    hint = current ? 'Explore a branch or read the walkthrough' : 'Choose a feature to explore';
+    legend.textContent = hint;
     if (saved.view?.dimensions === dimensions) {
-      Object.assign(camera, saved.view);
+      const {x, y, scale} = saved.view;
+      Object.assign(camera, {x, y, scale});
       applyCamera();
     } else frame([...points.values()], .8);
   }
+  function trace(element) {
+    const item = element?.closest?.('.atlas-node');
+    let node = item && points.get(item.dataset.point);
+    if (node === traced[0]) return;
+    for (const old of traced) {
+      old.element.classList.remove('on-path');
+      old.line?.classList.remove('on-path');
+    }
+    traced = [];
+    viewport.classList.toggle('tracing', Boolean(node?.parent));
+    while (node) {
+      traced.push(node);
+      node.element.classList.add('on-path');
+      node.line?.classList.add('on-path');
+      node = node.parent;
+    }
+    const path = traced.map(point => point.label).reverse();
+    legend.textContent = path.length > 1 ? (compact ? path.slice(-2) : path).join(' › ') : hint;
+    legend.title = path.length > 1 ? path.join(' › ') : '';
+  }
+
+  function expandedLayout(open) {
+    document.body.classList.toggle('map-expanded', open);
+    expand.textContent = open ? 'Exit' : 'Expand';
+    expand.setAttribute('aria-label', open ? 'Exit expanded map' : 'Expand map');
+    expand.title = open ? 'Exit expanded map (Esc)' : 'Expand map';
+  }
+
+  function toggleMapSize() {
+    const open = !document.body.classList.contains('map-expanded');
+    const previous = viewport.getBoundingClientRect();
+    if (open) pageScroll = window.scrollY;
+    expandedLayout(open);
+    if (compact !== (viewport.clientWidth < 680)) render();
+    else {
+      dimensions = viewport.clientWidth + 'x' + viewport.clientHeight;
+      pan((viewport.clientWidth - previous.width) / 2, (viewport.clientHeight - previous.height) / 2);
+    }
+    remember({...camera, dimensions});
+    expand.focus({preventScroll: true});
+    if (!open) window.scrollTo(0, pageScroll);
+  }
+
   function pan(dx, dy) {
     camera.x += dx;
     camera.y += dy;
@@ -389,11 +450,16 @@
     }
   }, true);
   viewport.addEventListener('wheel', event => {
+    if (!event.ctrlKey && !event.metaKey && !document.body.classList.contains('map-expanded')) return;
     event.preventDefault();
     const box = viewport.getBoundingClientRect();
     zoom(event.deltaY < 0 ? 1.12 : 1 / 1.12, event.clientX - box.left, event.clientY - box.top);
   }, {passive: false});
+  plane.addEventListener('pointerover', event => trace(event.target));
+  plane.addEventListener('pointerout', event => trace(event.relatedTarget?.closest?.('.atlas-node') || document.activeElement));
+  viewport.addEventListener('focusout', event => trace(event.relatedTarget));
   viewport.addEventListener('focusin', event => {
+    trace(event.target);
     const el = event.target.closest('.atlas-node');
     if (!el) return;
     const node = el.getBoundingClientRect(), box = viewport.getBoundingClientRect();
@@ -413,7 +479,14 @@
   atlas.querySelector('[aria-label="Zoom in"]').onclick = () => zoom(1.25);
   atlas.querySelector('[aria-label="Zoom out"]').onclick = () => zoom(.8);
   atlas.querySelector('[aria-label="Fit map"]').onclick = fit;
-  detail.querySelector('button').onclick = () => focusTopic('');
+  back.onclick = () => focusTopic('');
+  expand.onclick = toggleMapSize;
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && document.body.classList.contains('map-expanded')) toggleMapSize();
+  });
+  current = activeTopic();
+  const saved = readState();
+  expandedLayout(Boolean(saved.full));
   atlas.hidden = false;
   map.querySelector('.atlas-index').hidden = true;
   window.addEventListener('hashchange', () => { render(); viewport.focus({preventScroll: true}); });
@@ -421,4 +494,8 @@
     if (dimensions !== viewport.clientWidth + 'x' + viewport.clientHeight) render();
   }).observe(viewport);
   render();
+  if (saved.view?.source !== undefined) {
+    points.get(saved.view.source)?.element.querySelector('.map-source')?.focus({preventScroll: true});
+    remember({...camera, dimensions});
+  }
 }

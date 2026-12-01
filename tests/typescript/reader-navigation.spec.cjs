@@ -40,6 +40,13 @@ async function pinchCanvas(page, canvas, node) {
   expect((await node.boundingBox()).width).toBeGreaterThan(before.width * 1.5);
 }
 
+async function expandMap(map, canvas) {
+  const before = await canvas.boundingBox();
+  await map.getByRole('button', {name: 'Expand map', exact: true}).click();
+  await expect(map.getByRole('button', {name: 'Exit expanded map'})).toBeVisible();
+  expect((await canvas.boundingBox()).height).toBeGreaterThan(before.height + 60);
+}
+
 async function exploreInstallMap(canvas, main, size) {
   await expect(canvas).toBeVisible();
   const hub = canvas.locator('[data-center="true"]');
@@ -55,18 +62,26 @@ async function exploreInstallMap(canvas, main, size) {
   await plan.click();
   await expect(plan).toHaveAttribute('aria-expanded', 'true');
   expect(await lines.count()).toBeGreaterThan(before);
-  await expect(apply).toBeVisible();
-  const inspect = canvas.getByRole('link', {name: 'inspect_repo', exact: true});
+  await expect(apply).toBeInViewport({ratio: .99});
+  await expect(canvas.getByRole('button', {name: 'Render plan', exact: true})).toBeInViewport({ratio: .99});
+  const inspect = canvas.getByRole('link', {name: 'View code for inspect_repo', exact: true});
   await canvas.getByRole('button', {name: 'Next calls from Plan install'}).click();
   await expect(inspect).toHaveCount(0);
   await canvas.getByRole('button', {name: 'Previous calls from Plan install'}).click();
   await expect(inspect).toBeInViewport({ratio: .99});
   await expect(plan).toBeInViewport({ratio: .99});
   await expect(hub).toBeInViewport({ratio: .99});
+  const map = main.getByRole('navigation', {name: 'Feature map'});
+  await expandMap(map, canvas);
   await inspect.click();
   await expect(main.locator('#source[open] .source-line code').first()).toContainText('def inspect_repo(');
   await main.getByRole('link', {name: 'Back to the feature map'}).click();
-  await expect(inspect).toBeInViewport();
+  await expect(inspect).toBeFocused();
+  await expect(map.locator('.atlas-legend')).toContainText('Plan install › Inspect repo');
+  const exit = map.getByRole('button', {name: 'Exit expanded map'});
+  await expect(exit).toBeVisible();
+  await exit.press('Escape');
+  await expect(map.getByRole('button', {name: 'Expand map', exact: true})).toBeFocused();
   await plan.focus();
   await plan.press('Enter');
   await expect(inspect).toHaveCount(0);
@@ -86,8 +101,11 @@ for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
     await expect(map.getByRole('option', {name: title})).toHaveCount(0);
     await expect(map.locator('.atlas-node:not([data-kind="Project"]):not([data-kind="Feature"])')).toHaveCount(0);
     const initial = await check.boundingBox();
+    const zoom = map.getByLabel('Map zoom level');
+    const initialPercent = await zoom.textContent({timeout: 1500});
     await map.getByRole('button', {name: 'Zoom in', exact: true}).click();
     expect((await check.boundingBox()).width).toBeGreaterThan(initial.width);
+    expect(parseInt(await zoom.textContent())).toBeGreaterThan(parseInt(initialPercent));
     await map.getByRole('button', {name: 'Fit map', exact: true}).click();
     const fitted = await check.boundingBox();
     const canvas = map.getByRole('group', {name: /^Map canvas/});
@@ -106,12 +124,12 @@ for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
     expect((await check.boundingBox()).x).toBeGreaterThan(fitted.x);
     await map.getByRole('button', {name: 'Fit map', exact: true}).click();
     await check.click();
-    await expect(map.getByRole('link', {name: 'run_check', exact: true})).toBeVisible();
+    await expect(map.getByRole('link', {name: 'View code for run_check', exact: true})).toBeVisible();
     await expect(map.getByRole('button', {name: title})).toHaveCount(0);
-    await map.getByRole('link', {name: 'run_check', exact: true}).click();
+    await map.getByRole('link', {name: 'View code for run_check', exact: true}).click();
     await expect(main.locator('#source[open] .source-line code').first()).toContainText('def run_check(');
     await main.getByRole('link', {name: 'Back to the feature map', exact: true}).click();
-    await expect(map.getByRole('link', {name: 'run_check', exact: true})).toBeVisible();
+    await expect(map.getByRole('link', {name: 'View code for run_check', exact: true})).toBeVisible();
     await map.getByRole('button', {name: 'Whole project', exact: true}).click();
     await check.click();
     await map.getByRole('link', {name: 'Read walkthrough', exact: true}).click();

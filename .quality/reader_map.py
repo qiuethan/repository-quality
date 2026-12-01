@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 
 from project_guide import VERIFICATION_FUNCTIONS, is_test, title
 
-SCRIPT = Path(__file__).with_name("reader_map.js")
+SCRIPT = Path(__file__).with_name("reader_map.js").read_text(encoding="utf-8")
 
 
 def map_href(topic):
@@ -100,15 +100,18 @@ def map_html(guide, topics, ordered, fallback):
     return (
         f'<nav id="walkthroughs" aria-label="Feature map" data-graph="{data}">'
         '<div class="atlas" hidden><div class="atlas-tools"><h2>Feature map</h2>'
+        '<div class="atlas-location"><button type="button" class="atlas-back" aria-label="Whole project" title="Back to whole project" hidden>←</button>'
         '<select aria-label="Find a feature"><option value="">Whole project</option></select></div>'
+        '<a class="atlas-read" hidden>Read walkthrough</a></div>'
         '<div class="atlas-viewport" tabindex="0" role="group" aria-label="Map canvas. Use arrow keys to pan, plus and minus to zoom.">'
         '<div class="atlas-plane"><svg class="atlas-edges" aria-hidden="true"></svg>'
         '<div class="atlas-nodes"></div></div></div>'
         '<div class="atlas-bar"><span class="atlas-legend"></span><div class="atlas-controls">'
-        '<button type="button" aria-label="Zoom out">−</button><button type="button" aria-label="Zoom in">+</button>'
-        '<button type="button" aria-label="Fit map">Fit map</button></div></div>'
-        '<div class="atlas-detail"><button type="button" class="atlas-back">Whole project</button>'
-        '<strong class="sr-only" aria-live="polite"></strong><a class="atlas-read">Read walkthrough</a></div></div>'
+        '<div class="atlas-zoom"><button type="button" aria-label="Zoom out" title="Zoom out">−</button>'
+        '<output aria-label="Map zoom level" aria-live="off"></output>'
+        '<button type="button" aria-label="Zoom in" title="Zoom in">+</button></div>'
+        '<button type="button" aria-label="Fit map" title="Fit all branches">Fit</button>'
+        '<button type="button" class="atlas-expand" aria-label="Expand map">Expand</button></div></div></div>'
         f'<details class="atlas-index" open><summary>Browse all features</summary>{fallback}</details></nav>'
-        f"<script>{SCRIPT.read_text(encoding='utf-8')}</script>"
+        f"<script>{SCRIPT}</script>"
     )
