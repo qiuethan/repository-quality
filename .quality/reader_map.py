@@ -101,8 +101,6 @@ def map_html(guide, topics, ordered, fallback):
         f'<nav id="walkthroughs" aria-label="Feature map" data-graph="{data}">'
         '<div class="atlas" hidden><div class="atlas-tools"><h2>Feature map</h2>'
         '<select aria-label="Find a feature"><option value="">Whole project</option></select></div>'
-        '<section class="implementation" aria-label="Implementation" tabindex="-1" hidden>'
-        '<p class="tree-caption">Implementation</p><h2></h2><div class="tree-scroll"><ul class="call-tree"></ul></div><div class="tree-evidence"></div></section>'
         '<div class="atlas-viewport" tabindex="0" role="group" aria-label="Map canvas. Use arrow keys to pan, plus and minus to zoom.">'
         '<div class="atlas-plane"><svg class="atlas-edges" aria-hidden="true"></svg>'
         '<div class="atlas-nodes"></div></div></div>'

@@ -40,6 +40,38 @@ async function pinchCanvas(page, canvas, node) {
   expect((await node.boundingBox()).width).toBeGreaterThan(before.width * 1.5);
 }
 
+async function exploreInstallMap(canvas, main, size) {
+  await expect(canvas).toBeVisible();
+  const hub = canvas.locator('[data-center="true"]');
+  await expect(hub).toContainText('Adopt it in a repository');
+  const plan = canvas.getByRole('button', {name: 'Plan install', exact: true});
+  const apply = canvas.getByRole('button', {name: 'Apply plan', exact: true});
+  const axis = size === 'desktop' ? 'x' : 'y';
+  const coord = async el => (await el.boundingBox())[axis];
+  const sides = [(await coord(plan)) - (await coord(hub)), (await coord(apply)) - (await coord(hub))];
+  expect(sides[0] * sides[1]).toBeLessThan(0);
+  const lines = canvas.locator('svg path');
+  const before = await lines.count();
+  await plan.click();
+  await expect(plan).toHaveAttribute('aria-expanded', 'true');
+  expect(await lines.count()).toBeGreaterThan(before);
+  await expect(apply).toBeVisible();
+  const inspect = canvas.getByRole('link', {name: 'inspect_repo', exact: true});
+  await canvas.getByRole('button', {name: 'Next calls from Plan install'}).click();
+  await expect(inspect).toHaveCount(0);
+  await canvas.getByRole('button', {name: 'Previous calls from Plan install'}).click();
+  await expect(inspect).toBeInViewport({ratio: .99});
+  await expect(plan).toBeInViewport({ratio: .99});
+  await inspect.click();
+  await expect(main.locator('#source[open] .source-line code').first()).toContainText('def inspect_repo(');
+  await main.getByRole('link', {name: 'Back to the feature map'}).click();
+  await expect(inspect).toBeInViewport();
+  await plan.focus();
+  await plan.press('Enter');
+  await expect(inspect).toHaveCount(0);
+  await expect(lines).toHaveCount(before);
+}
+
 for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
   test(`return from source to the same walkthrough on ${size}`, async ({page}) => {
     await page.setViewportSize({width, height: 844});
@@ -119,18 +151,7 @@ for (const [size, width] of [['desktop', 1280], ['mobile', 390]]) {
 
     await main.getByRole('link', {name: 'Feature map', exact: true}).click();
     await map.getByRole('combobox', {name: 'Find a feature'}).selectOption({label: 'Adopt it in a repository'});
-    const tree = map.getByRole('region', {name: 'Implementation'});
-    await expect(tree.getByRole('link', {name: 'apply_plan', exact: true})).toBeVisible();
-    const plan = tree.getByRole('button', {name: 'Plan install', exact: true});
-    await plan.click();
-    const inspect = tree.getByRole('link', {name: 'inspect_repo', exact: true});
-    await expect(inspect).toBeVisible();
-    await inspect.click();
-    await expect(main.locator('#source[open] .source-line code').first()).toContainText('def inspect_repo(');
-    await main.getByRole('link', {name: 'Back to the feature map'}).click();
-    await expect(inspect).toBeVisible();
-    await plan.click();
-    await expect(inspect).toBeHidden();
+    await exploreInstallMap(canvas, main, size);
     await map.getByRole('link', {name: 'Read walkthrough', exact: true}).click();
     const adoption = page.url();
     await main.getByRole('link', {name: 'Read the implementation'}).click();
