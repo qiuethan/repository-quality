@@ -62,6 +62,7 @@ async function exploreInstallMap(canvas, main, size) {
   await canvas.getByRole('button', {name: 'Previous calls from Plan install'}).click();
   await expect(inspect).toBeInViewport({ratio: .99});
   await expect(plan).toBeInViewport({ratio: .99});
+  await expect(hub).toBeInViewport({ratio: .99});
   await inspect.click();
   await expect(main.locator('#source[open] .source-line code').first()).toContainText('def inspect_repo(');
   await main.getByRole('link', {name: 'Back to the feature map'}).click();

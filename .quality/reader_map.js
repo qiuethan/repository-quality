@@ -190,7 +190,7 @@
     fit();
     if (camera.scale < .78) {
       const neighbors = node.children.length ? node.children.slice(0, 2) : [node.parent];
-      frame([node, ...neighbors].filter(Boolean));
+      frame([node.parent, node, ...neighbors].filter(Boolean));
     }
     const focus = node.element.querySelector(selector) || node.element.querySelector('button:not(:disabled), a');
     focus?.focus({preventScroll: true});
